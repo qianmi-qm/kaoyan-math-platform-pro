@@ -213,7 +213,6 @@ flowchart LR
 | [`V3.md`](V3.md) | 认证/JWT/多用户设计 |
 | [`DECISION_LOG.md`](DECISION_LOG.md) | 面试前看设计取舍 |
 | [`CONTENT.md`](CONTENT.md) | 题库内容说明 |
-| [`归档-已废弃/`](归档-已废弃/) | 只看历史，不用学 |
 
 ## 9. 里程碑
 
