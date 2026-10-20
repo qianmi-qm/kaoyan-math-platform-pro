@@ -2,7 +2,7 @@
 
 Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 艾宾浩斯复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每日配额、修改密码、邮箱验证与找回密码**；69 个测试全绿，Docker Compose 四容器（MySQL / Redis / 后端 / 前端）实际启动验证通过。
 
-> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。v1 面试包装见 [`docs/INTERVIEW.md`](docs/INTERVIEW.md)，v2 见 [`docs/V2.md`](docs/V2.md)，v3 认证设计见 [`docs/V3.md`](docs/V3.md)。从零阅读：[`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md)。
+> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。v1 面试包装见 [`归档/INTERVIEW.md`](docs/归档-已废弃/INTERVIEW.md)，v2 见 [`归档/V2.md`](docs/归档-已废弃/V2.md)，v3 认证设计见 [`docs/V3.md`](docs/V3.md)。从零阅读：[`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md)。
 
 配套设计文档：《v1 方案与分层学习路线图》（本地 `kaoyan-math-v1-plan`，未随仓库发布）
 
@@ -15,7 +15,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | `MasteryCalculatorTest`（10 个用例） | 全绿 |
 | `EbbinghausSchedulerTest`（8 个用例） | 全绿 |
 | `mvn test` | 69/69 通过 |
-| v1 业务链路（L1～L6） | 通过（见 `docs/VERIFICATION.md`） |
+| v1 业务链路（L1～L6） | 通过（见 [`归档/VERIFICATION.md`](docs/归档-已废弃/VERIFICATION.md)） |
 | v3 认证 / 多用户 | 登录、注册、401、user_id 隔离通过 |
 | v3 权限 | 普通用户题库写接口/详情 403；管理员可导入 |
 | v3 限流 | 同一账号+IP 5 次错误 → 429；同 IP 30 次跨账号错误 → 429（Redis 计数） |
@@ -39,7 +39,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 
 ## 验证记录（2026-10-19）
 
-完整命令与返回见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。摘要：
+完整命令与返回见 [`归档/VERIFICATION.md`](docs/归档-已废弃/VERIFICATION.md)。摘要：
 
 | 项 | 结果 |
 |----|------|
@@ -65,7 +65,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 
 ## 怎么学（六步闭环）
 
-L1～L5 已完成，下表保留作为 v1 复习参考；v2 的 Redis/AI 增量见 [`docs/V2.md`](docs/V2.md)，v3 认证见 [`docs/V3.md`](docs/V3.md)。
+L1～L5 已完成，下表保留作为 v1 复习参考；v2 的 Redis/AI 增量见 [`归档/V2.md`](docs/归档-已废弃/V2.md)，v3 认证见 [`docs/V3.md`](docs/V3.md)。
 
 对每一层：读契约（接口 javadoc / 测试）→ 合卷实现 → 跑测试验收 → 与 AI 生成的参考实现对比 → 记决策日志。
 
@@ -158,10 +158,10 @@ frontend/
   scripts/       # contract-check.mjs：真实接口字段契约检查
   src/utils/     # math.js 公式渲染 / ui.js 公共样式映射
 docs/DECISION_LOG.md     # 决策日志（架构决策 + 联调踩坑）
-docs/VERIFICATION.md     # v1 联调与压测记录
-docs/INTERVIEW.md        # v1 面试版：演示脚本 / 追问 / 简历 bullet
-docs/V2.md               # v2：Redis 缓存 + AI SSE 设计/联调记录
-docs/V2_PACKAGING.md     # v2：面试/产品两用包装
+docs/归档-已废弃/VERIFICATION.md     # v1 联调与压测记录（历史）
+docs/归档-已废弃/INTERVIEW.md        # v1 面试版：演示脚本 / 追问 / 简历 bullet（历史）
+docs/归档-已废弃/V2.md               # v2：Redis 缓存 + AI SSE 设计/联调记录（历史）
+docs/归档-已废弃/V2_PACKAGING.md     # v2：面试/产品两用包装（历史）
 docs/V3.md               # v3：认证 / 多用户 / JWT 设计与验收
 docker-compose.yml       # mysql + redis + backend + frontend 一键启动
 ```
