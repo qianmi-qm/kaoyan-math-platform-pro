@@ -213,6 +213,7 @@ flowchart LR
 | [`V3.md`](V3.md) | 认证/JWT/多用户设计 |
 | [`DECISION_LOG.md`](DECISION_LOG.md) | 面试前看设计取舍 |
 | [`CONTENT.md`](CONTENT.md) | 题库内容说明 |
+| [`AI_EVAL.md`](AI_EVAL.md) | AI 拍照搜题评测方法与指标 |
 
 ## 9. 里程碑
 

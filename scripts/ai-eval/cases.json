@@ -1,0 +1,82 @@
+[
+  {
+    "id": 14,
+    "type": 2,
+    "difficulty": 1,
+    "content": "求极限 $\\lim_{x\\to 0}\\frac{\\sin 5x}{x}=$ ______。",
+    "options": [],
+    "expected": "5"
+  },
+  {
+    "id": 15,
+    "type": 2,
+    "difficulty": 1,
+    "content": "设 $f(x)=\\ln(x^2+1)$，则 $f'(1)=$ ______。",
+    "options": [],
+    "expected": "1"
+  },
+  {
+    "id": 16,
+    "type": 2,
+    "difficulty": 1,
+    "content": "计算 $\\int_1^2(2x+1)\\,dx=$ ______。",
+    "options": [],
+    "expected": "4"
+  },
+  {
+    "id": 17,
+    "type": 2,
+    "difficulty": 2,
+    "content": "求极限 $\\lim_{x\\to 0}\\frac{1-\\cos x}{x^2}=$ ______。",
+    "options": [],
+    "expected": "0.5"
+  },
+  {
+    "id": 18,
+    "type": 2,
+    "difficulty": 2,
+    "content": "计算 $\\int_0^1 2x(x^2+1)^2\\,dx=$ ______。",
+    "options": [],
+    "expected": "7/3"
+  },
+  {
+    "id": 19,
+    "type": 2,
+    "difficulty": 2,
+    "content": "计算 $\\int_0^1 xe^x\\,dx=$ ______。",
+    "options": [],
+    "expected": "1"
+  },
+  {
+    "id": 20,
+    "type": 2,
+    "difficulty": 2,
+    "content": "函数 $f(x)=x^2$ 在 $[0,3]$ 上满足拉格朗日中值定理的 $\\xi=$ ______。",
+    "options": [],
+    "expected": "1.5"
+  },
+  {
+    "id": 24,
+    "type": 3,
+    "difficulty": 3,
+    "content": "求极限 $\\lim_{x\\to 0}\\frac{\\tan x-\\sin x}{x^3}$。",
+    "options": [],
+    "expected": "1/2"
+  },
+  {
+    "id": 25,
+    "type": 3,
+    "difficulty": 2,
+    "content": "求曲线 $y=x^3-2x$ 在点 $x=1$ 处的切线方程。",
+    "options": [],
+    "expected": "y=x-2"
+  },
+  {
+    "id": 26,
+    "type": 3,
+    "difficulty": 3,
+    "content": "计算定积分 $\\int_0^{\\pi}x\\sin x\\,dx$。",
+    "options": [],
+    "expected": "π"
+  }
+]
