@@ -158,6 +158,7 @@ frontend/
   scripts/       # contract-check.mjs：真实接口字段契约检查
   src/utils/     # math.js 公式渲染 / ui.js 公共样式映射
 docs/DECISION_LOG.md     # 决策日志（架构决策 + 联调踩坑）
+docs/AI_EVAL.md          # AI 拍照搜题评测方法与基线
 docs/V3.md               # v3：认证 / 多用户 / JWT 设计与验收
 docker-compose.yml       # mysql + redis + backend + frontend 一键启动
 ```

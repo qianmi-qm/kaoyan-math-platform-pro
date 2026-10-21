@@ -210,6 +210,7 @@ flowchart LR
 | [`LEARNING_GUIDE.md`](LEARNING_GUIDE.md) | 启动/排错/按请求读 |
 | [`LEARNING_PLAN_4W.md`](LEARNING_PLAN_4W.md) | 前 4 周项目计划 |
 | [`LEARNING_PLAN_16W.md`](LEARNING_PLAN_16W.md) | 完整 16 周计划 |
+| 45 天实习冲刺 | 见 `D:\DeepSeek Harness Workspace\Learning\45-DAY-INTERNSHIP-PLAN.md` |
 | [`V3.md`](V3.md) | 认证/JWT/多用户设计 |
 | [`DECISION_LOG.md`](DECISION_LOG.md) | 面试前看设计取舍 |
 | [`CONTENT.md`](CONTENT.md) | 题库内容说明 |

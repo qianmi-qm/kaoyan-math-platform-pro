@@ -214,6 +214,26 @@ POST /api/ai/photo-search (multipart)
 - 为什么 AI 配额失败要退款？
 - 为什么拍照结果要用户确认后才保存？
 
+### 9.1 AI 评测怎么跑
+
+评测不在主请求链路里，脚本在 `scripts/ai-eval/`：
+
+```text
+build_cases.py  → 从题库生成 cases.json
+run_eval.py     → 生成题目图片 → 调 /api/ai/photo-search → 统计
+```
+
+指标：
+
+- JSON 成功率
+- 答案准确率
+- P50/P95 延迟
+- 失败样本
+
+当前 10 条合成图基线：JSON 100%、答案 100%、P95 约 3.7s。
+
+注意：这是**合成图小样本**，不是真实拍照准确率。详见 `docs/AI_EVAL.md`。
+
 ## 10. 前端怎么读
 
 推荐顺序：

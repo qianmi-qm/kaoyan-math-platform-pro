@@ -231,6 +231,20 @@ sequenceDiagram
 
 给 AI 讲解加“停止生成”。用 `AbortController`。
 
+### 4.1 AI 评测（不在主请求里）
+
+```text
+scripts/ai-eval/build_cases.py
+  → 从题库取题，生成 cases.json
+
+scripts/ai-eval/run_eval.py
+  → 生成白底题图 → 调 /api/ai/photo-search
+  → 统计 JSON 成功率 / 答案准确率 / P50 / P95
+```
+
+当前 10 条合成图基线：JSON 100%、答案 100%、P95 约 3.7s。  
+这是小样本合成图，不是真实拍照准确率；详见 `docs/AI_EVAL.md`。
+
 ## 5. 前端结构
 
 ```text
