@@ -11,10 +11,12 @@ services:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      # 首次启动自动建表 + 初始数据
+      # 首次启动自动建表 + 初始数据（按文件名字母序执行：schema.sql 先于 seed.sql）
       - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./backend/src/main/resources/db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      # 用容器内环境变量取密码，避免硬编码 root 导致生产环境设强密码后永远 unhealthy
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
       timeout: 3s
       retries: 20
