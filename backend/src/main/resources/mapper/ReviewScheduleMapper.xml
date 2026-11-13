@@ -10,23 +10,34 @@
     <result property="nextReviewDate" column="next_review_date"/>
     <result property="status" column="status"/>
     <result property="completedAt" column="completed_at"/>
+    <result property="difficulty" column="difficulty"/>
+    <result property="stability" column="stability"/>
+    <result property="lastReviewDate" column="last_review_date"/>
   </resultMap>
 
-  <sql id="cols">id, user_id, question_id, stage, next_review_date, status, completed_at</sql>
+  <sql id="cols">id, user_id, question_id, stage, next_review_date, status, completed_at,
+    difficulty, stability, last_review_date</sql>
 
   <insert id="insert" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at)
-    VALUES (#{userId}, #{questionId}, #{stage}, #{nextReviewDate}, #{status}, #{completedAt})
+    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at,
+                                 difficulty, stability, last_review_date)
+    VALUES (#{userId}, #{questionId}, #{stage}, #{nextReviewDate}, #{status}, #{completedAt},
+            #{difficulty}, #{stability}, #{lastReviewDate})
   </insert>
 
   <insert id="upsertActive">
-    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at)
-    VALUES (#{userId}, #{questionId}, 0, #{nextReviewDate}, 0, NULL) AS incoming
+    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at,
+                                 difficulty, stability, last_review_date)
+    VALUES (#{userId}, #{questionId}, 0, #{nextReviewDate}, 0, NULL,
+            #{difficulty}, #{stability}, NULL) AS incoming
     ON DUPLICATE KEY UPDATE
       stage = 0,
       next_review_date = incoming.next_review_date,
       status = 0,
-      completed_at = NULL
+      completed_at = NULL,
+      difficulty = incoming.difficulty,
+      stability = incoming.stability,
+      last_review_date = NULL
   </insert>
 
   <select id="selectById" resultMap="scheduleMap">
@@ -55,7 +66,10 @@
     SET stage = #{stage},
         next_review_date = #{nextReviewDate},
         status = #{status},
-        completed_at = #{completedAt}
+        completed_at = #{completedAt},
+        difficulty = #{difficulty},
+        stability = #{stability},
+        last_review_date = #{lastReviewDate}
     WHERE id = #{id} AND status = 0
   </update>
 

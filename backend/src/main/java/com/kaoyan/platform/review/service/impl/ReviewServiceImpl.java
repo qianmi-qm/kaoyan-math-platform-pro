@@ -6,6 +6,7 @@ import com.kaoyan.platform.common.support.CurrentUser;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
 import com.kaoyan.platform.review.domain.EbbinghausScheduler;
+import com.kaoyan.platform.review.domain.SpacedRepetitionScheduler;
 import com.kaoyan.platform.review.entity.ReviewSchedule;
 import com.kaoyan.platform.review.mapper.ReviewScheduleMapper;
 import com.kaoyan.platform.review.service.ReviewService;
@@ -14,6 +15,7 @@ import com.kaoyan.platform.review.vo.ReviewTaskVO;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -72,14 +74,32 @@ public class ReviewServiceImpl implements ReviewService {
         if (schedule.getNextReviewDate() != null && schedule.getNextReviewDate().isAfter(today)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "还没到复习日期，不能提前提交");
         }
+        // DSR：存量记录没有 difficulty/stability 时，先按旧 stage 折算一次，之后独立演进
+        double difficulty = schedule.getDifficulty() != null
+                ? schedule.getDifficulty() : SpacedRepetitionScheduler.INITIAL_DIFFICULTY;
+        double stability = schedule.getStability() != null
+                ? schedule.getStability() : SpacedRepetitionScheduler.stabilityFromLegacyStage(schedule.getStage());
+        // 存量数据没有 lastReviewDate：假定按计划复习，取一个完整间隔估算保留率
+        long elapsedDays = schedule.getLastReviewDate() != null
+                ? ChronoUnit.DAYS.between(schedule.getLastReviewDate(), today)
+                : SpacedRepetitionScheduler.intervalDays(stability);
+        double retention = SpacedRepetitionScheduler.retrievability(stability, elapsedDays);
+
+        double newStability = SpacedRepetitionScheduler.nextStability(stability, difficulty, retention, remembered);
+        double newDifficulty = SpacedRepetitionScheduler.nextDifficulty(difficulty, retention, remembered);
+
+        // stage 保留给统计展示，间隔完全由 DSR 的 stability 决定
         int stage = EbbinghausScheduler.nextStage(schedule.getStage(), remembered);
         schedule.setStage(stage);
+        schedule.setDifficulty(newDifficulty);
+        schedule.setStability(newStability);
+        schedule.setLastReviewDate(today);
         if (EbbinghausScheduler.isFinished(stage)) {
             schedule.setStatus(ReviewSchedule.STATUS_DONE);
             schedule.setCompletedAt(LocalDateTime.now(clock));
         } else {
             // 从"实际复习日"起算，错过几天不跳级（顺延而非补跳）
-            schedule.setNextReviewDate(EbbinghausScheduler.nextReviewDate(stage, today));
+            schedule.setNextReviewDate(SpacedRepetitionScheduler.nextReviewDate(newStability, today));
         }
         int updated = reviewScheduleMapper.updateProgress(schedule);
         if (updated == 0) {
@@ -93,7 +113,10 @@ public class ReviewServiceImpl implements ReviewService {
     public void enqueueIfWrong(Long userId, Long questionId) {
         LocalDate today = LocalDate.now(clock);
         // UNIQUE(active_key) + ON DUPLICATE KEY UPDATE：并发答错也只会有一条 active
-        reviewScheduleMapper.upsertActive(userId, questionId, EbbinghausScheduler.firstReviewDate(today));
+        reviewScheduleMapper.upsertActive(userId, questionId,
+                SpacedRepetitionScheduler.firstReviewDate(today),
+                SpacedRepetitionScheduler.INITIAL_DIFFICULTY,
+                SpacedRepetitionScheduler.INITIAL_STABILITY);
     }
 
     @Override

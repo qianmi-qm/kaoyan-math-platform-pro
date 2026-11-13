@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS review_schedule (
   next_review_date DATE NOT NULL,
   status           TINYINT NOT NULL DEFAULT 0 COMMENT '0待复习 1已完成',
   completed_at     DATETIME NULL,
+  difficulty       DOUBLE NULL COMMENT 'DSR 难度 1~10，NULL 表示存量数据未迁移',
+  stability        DOUBLE NULL COMMENT 'DSR 记忆稳定度（天），NULL 表示存量数据未迁移',
+  last_review_date DATE NULL COMMENT '上次复习日，用于计算保留率',
   active_key       VARCHAR(64) GENERATED ALWAYS AS (
                      CASE WHEN status = 0 THEN CONCAT(user_id, ':', question_id) ELSE NULL END
                    ) STORED COMMENT 'active 唯一键；完成后为 NULL，允许重新入队',
