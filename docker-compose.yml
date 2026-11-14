@@ -46,6 +46,11 @@ services:
       mysql:
         condition: service_healthy
     environment:
+      # 时区必须与 MySQL 一致：否则 JVM 用 UTC 生成 practice_date/started_at，
+      # 而 DB 的 created_at 是上海时间，同一行数据差 8 小时，
+      # 北京时间 0-8 点做的题会被算进前一天，日报和今日复习整体错位
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kaoyan?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
@@ -59,7 +64,7 @@ services:
       AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-https://api.openai.com/v1}
       AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
       AI_VISION_MODEL: ${AI_VISION_MODEL:-gpt-4o-mini}
-      AI_VISION_TIMEOUT_SECONDS: ${AI_VISION_TIMEOUT_SECONDS:-90}
+      AI_VISION_TIMEOUT_SECONDS: ${AI_VISION_TIMEOUT_SECONDS:-30}
       AI_VISION_MAX_IMAGE_MB: ${AI_VISION_MAX_IMAGE_MB:-8}
       AI_DAILY_QUOTA: ${AI_DAILY_QUOTA:-20}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (at least 32 random bytes)}
@@ -73,11 +78,14 @@ services:
       ADMIN_PASSWORD_FORCE: ${ADMIN_PASSWORD_FORCE:-false}
       MAIL_FROM: ${MAIL_FROM:-no-reply@kaoyan.local}
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
-      MAIL_LOG_LINKS: ${MAIL_LOG_LINKS:-true}
-      SPRING_MAIL_HOST: ${MAIL_HOST:-}
-      SPRING_MAIL_PORT: ${MAIL_PORT:-587}
-      SPRING_MAIL_USERNAME: ${MAIL_USERNAME:-}
-      SPRING_MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_LOG_LINKS: ${MAIL_LOG_LINKS:-false}
+      # 用 MAIL_* 而不是 SPRING_MAIL_*：后者会触发 Spring 的邮件自动配置，
+      # 未配置时创建一个 host 为空的发信器，每次发信都先抛异常再降级。
+      # 改由 MailConfig 按"host 有值才建 Bean"控制。
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
     ports:
       # 只绑定本机，Swagger/调试用；公网流量走 Nginx，避免直连 backend 伪造 IP 头
       - "127.0.0.1:8080:8080"

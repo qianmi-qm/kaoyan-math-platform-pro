@@ -47,10 +47,15 @@ app:
     required: ${ADMIN_REQUIRED:true}
     force-password: ${ADMIN_PASSWORD_FORCE:false}
   mail:
+    # 四件套都留空则不发信，AuthMailService 会退回本地日志分支
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
     from: ${MAIL_FROM:no-reply@kaoyan.local}
     base-url: ${APP_BASE_URL:http://localhost:5173}
-    # 未配置 SMTP 时把链接打到日志；生产设 false
-    log-links: ${MAIL_LOG_LINKS:true}
+    # 未配置 SMTP 时把链接打到日志；默认关闭，避免重置 token 明文落盘被人拿日志接管账号
+    log-links: ${MAIL_LOG_LINKS:false}
   cache:
     report:
       enabled: ${REPORT_CACHE_ENABLED:true}
