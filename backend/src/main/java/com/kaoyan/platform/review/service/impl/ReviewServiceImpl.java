@@ -155,13 +155,16 @@ public class ReviewServiceImpl implements ReviewService {
         double newStability = SpacedRepetitionScheduler.nextStability(stability, difficulty, retention, remembered);
         double newDifficulty = SpacedRepetitionScheduler.nextDifficulty(difficulty, retention, remembered);
 
-        // stage 保留给统计展示，间隔完全由 DSR 的 stability 决定
+        // stage 只保留给统计展示用（"第 N 阶段"），不再参与毕业判定
         int stage = EbbinghausScheduler.nextStage(schedule.getStage(), remembered);
         schedule.setStage(stage);
         schedule.setDifficulty(newDifficulty);
         schedule.setStability(newStability);
         schedule.setLastReviewDate(today);
-        if (EbbinghausScheduler.isFinished(stage)) {
+        // 毕业看的是"这次复习后能扛多久"，而不是走了几轮：
+        // 间隔达到 180 天即退出队列，避免简单题被强制走满 5 轮、
+        // 而难题即使已经很熟也必须再刷一遍
+        if (SpacedRepetitionScheduler.isGraduated(newStability)) {
             schedule.setStatus(ReviewSchedule.STATUS_DONE);
             schedule.setCompletedAt(LocalDateTime.now(clock));
         } else {

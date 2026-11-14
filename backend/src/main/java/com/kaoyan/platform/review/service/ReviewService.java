@@ -11,8 +11,9 @@ public interface ReviewService {
 
     /**
      * L5：提交复习结果。
-     * 用 EbbinghausScheduler.nextStage / nextReviewDate / isFinished 推进；
-     * isFinished 为 true 时置 status=1 与 completed_at=now。
+     * 用 SpacedRepetitionScheduler（DSR 模型）重算稳定度与难度，据此推算下次复习日期；
+     * 间隔达到 180 天即视为已掌握，置 status=1 与 completed_at=now。
+     * stage 只用于界面展示"第 N 阶段"，不参与毕业判定。
      * 提交前校验：记录存在且 status=0，否则抛 PARAM_ERROR。
      */
     ReviewTaskVO submitResult(Long reviewId, boolean remembered);

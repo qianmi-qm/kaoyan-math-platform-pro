@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "艾宾浩斯复习")
+@Tag(name = "间隔复习")
 @RestController
 @RequestMapping("/api/reviews")
 public class ReviewController {

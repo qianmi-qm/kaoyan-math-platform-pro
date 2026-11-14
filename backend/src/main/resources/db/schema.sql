@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS review_schedule (
   KEY idx_user_due (user_id, status, next_review_date),
   UNIQUE KEY uk_active (active_key),
   KEY idx_question (question_id)
-) ENGINE = InnoDB COMMENT '艾宾浩斯复习队列（周期 1/2/4/7/15 天）';
+) ENGINE = InnoDB COMMENT '间隔复习队列（DSR 动态间隔，间隔≥180 天毕业；stage 仅展示）';
 
 CREATE TABLE IF NOT EXISTS daily_report (
   id               BIGINT PRIMARY KEY AUTO_INCREMENT,

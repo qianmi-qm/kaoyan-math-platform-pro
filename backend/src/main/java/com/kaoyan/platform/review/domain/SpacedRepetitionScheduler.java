@@ -56,6 +56,9 @@ public final class SpacedRepetitionScheduler {
     /** 单次间隔上限（天），防止稳定度累积导致异常大的日期 */
     public static final int MAX_INTERVAL_DAYS = 365;
 
+    /** 毕业阈值（天）：间隔达到该值时退出复习队列，见 isGraduated */
+    public static final int GRADUATION_INTERVAL_DAYS = 180;
+
     // 遗忘曲线常量：保证 elapsed == stability 时保留率恰为 0.9
     private static final double DECAY = -0.5;
     private static final double FACTOR = 19.0 / 81.0;
@@ -120,6 +123,23 @@ public final class SpacedRepetitionScheduler {
     /** 默认目标保留率 0.9 下的间隔天数 */
     public static int intervalDays(double stability) {
         return intervalDays(stability, TARGET_RETENTION);
+    }
+
+    /**
+     * 毕业阈值（天）：按目标保留率反推的间隔达到 180 天，视为已形成长期记忆，退出复习队列。
+     *
+     * 为什么用"间隔天数"而不是直接比较稳定度：稳定度和间隔在默认保留率下是 1:1 的
+     * （intervalDays(S) 恰等于 S），但把阈值写在"天"上更贴近用户能感知的东西
+     * ——"半年后才需要再看一次"，比"稳定度 180"好解释。
+     *
+     * 为什么阈值取 180 而不是沿用旧的"满 5 轮"：
+     * 旧规则的轮次是固定的，一道题无论记得多牢都要走完 5 次；DSR 的意义就在于
+     * 让间隔跟着记忆强度走，如果毕业条件还看轮次，就等于给模型套了个天花板。
+     * 180 天意味着一次复习后能扛半年，考研周期内已经不需要主动复习了。
+     */
+    public static boolean isGraduated(double stability) {
+        requireStability(stability);
+        return intervalDays(stability) >= GRADUATION_INTERVAL_DAYS;
     }
 
     /**
