@@ -46,7 +46,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 
 | 项 | 结果 |
 |----|------|
-| 单元测试 | 69/69 通过 |
+| 单元测试 | 101/101 通过（后端） |
 | v3 认证 | 无 token 401；learner + 本地配置密码登录 200；错密码 401 |
 | v3 权限 | bob（USER）创建/导入题目 403；learner（ADMIN）可管理；详情接口仅 ADMIN |
 | v3 限流 | 同一账号+IP 5 次密码错误后第 6 次 429；跨账号同 IP 30 次也 429 |
@@ -138,7 +138,7 @@ mvn test           # 101 个验收测试全绿
 cd ../frontend
 npm install        # 首次安装（Docker 构建走 npm ci，锁文件已同步）
 npm test           # Vitest：契约层 / token 持久化 / 答案比对 38 个用例
-npm run test:e2e   # Playwright：登录页、忘记密码、注册后进入复习页
+npm run test:e2e   # Playwright：登录页、忘记密码、注册后进入复习页（首次先跑 npx playwright install chromium）
 ```
 
 ## 目录结构
