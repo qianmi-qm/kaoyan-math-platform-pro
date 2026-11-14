@@ -1,9 +1,7 @@
 package com.kaoyan.platform.review.domain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,12 +31,5 @@ class EbbinghausSchedulerTest {
     void nextStage_negativeThrows() {
         assertThrows(IllegalArgumentException.class,
                 () -> EbbinghausScheduler.nextStage(-1, true));
-    }
-
-    @Test
-    @DisplayName("全部周期完成判定：stage 5 为完成，stage 4 未完成")
-    void isFinished() {
-        assertTrue(EbbinghausScheduler.isFinished(5));
-        assertFalse(EbbinghausScheduler.isFinished(4));
     }
 }

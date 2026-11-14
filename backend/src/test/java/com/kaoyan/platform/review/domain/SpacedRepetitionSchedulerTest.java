@@ -1,6 +1,7 @@
 package com.kaoyan.platform.review.domain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -124,5 +125,21 @@ class SpacedRepetitionSchedulerTest {
         assertEquals(7, SpacedRepetitionScheduler.stabilityFromLegacyStage(3), DELTA);
         assertEquals(15, SpacedRepetitionScheduler.stabilityFromLegacyStage(4), DELTA);
         assertEquals(15, SpacedRepetitionScheduler.stabilityFromLegacyStage(99), DELTA);
+    }
+
+    @Test
+    @DisplayName("毕业判定：间隔满 180 天才毕业，差一天不毕业")
+    void isGraduated() {
+        assertFalse(SpacedRepetitionScheduler.isGraduated(179));
+        assertTrue(SpacedRepetitionScheduler.isGraduated(180));
+        // 间隔上限 365 天，稳定度再大也按 365 算，仍然是毕业
+        assertTrue(SpacedRepetitionScheduler.isGraduated(1000));
+    }
+
+    @Test
+    @DisplayName("毕业判定不接受非正稳定度")
+    void isGraduated_rejectsInvalidStability() {
+        assertThrows(IllegalArgumentException.class,
+                () -> SpacedRepetitionScheduler.isGraduated(0));
     }
 }
