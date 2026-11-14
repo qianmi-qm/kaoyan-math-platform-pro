@@ -15,6 +15,10 @@ const pendingId = ref(null)
 const similar = ref([])
 const similarLoading = ref(false)
 
+// 相似题请求序号：快速切换条目时，只接受最新一次请求的结果，
+// 否则 A 的响应晚回来会把 B 的列表覆盖掉。
+let similarSeq = 0
+
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size)))
 
 function formatDate(value) {
@@ -47,26 +51,35 @@ async function load(resetPage = false) {
 
 function switchTab(next) {
   tab.value = next
+  similarSeq++  // 让在途的相似题请求作废
   selected.value = null
   similar.value = []
+  similarLoading.value = false
   load(true)
 }
 
 async function openRecord(record) {
   if (selected.value?.id === record.id) {
+    similarSeq++
     selected.value = null
     similar.value = []
+    similarLoading.value = false
     return
   }
+  const seq = ++similarSeq
+  const id = record.id
   selected.value = record
   similar.value = []
   similarLoading.value = true
   try {
-    similar.value = await api.photoSimilar(record.id, 4)
+    const list = await api.photoSimilar(id, 4)
+    // 序号已过期，或用户已经切换到别的条目：直接丢弃这次响应。
+    if (seq !== similarSeq || selected.value?.id !== id) return
+    similar.value = list
   } catch {
-    similar.value = []
+    if (seq === similarSeq && selected.value?.id === id) similar.value = []
   } finally {
-    similarLoading.value = false
+    if (seq === similarSeq) similarLoading.value = false
   }
 }
 

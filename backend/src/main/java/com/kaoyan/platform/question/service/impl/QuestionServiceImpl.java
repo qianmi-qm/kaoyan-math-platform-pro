@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.common.result.PageVO;
+import com.kaoyan.platform.common.support.Hashing;
 import com.kaoyan.platform.question.dto.QuestionCreateDTO;
 import com.kaoyan.platform.question.dto.QuestionImportRow;
 import com.kaoyan.platform.question.dto.QuestionQueryDTO;
@@ -21,9 +22,6 @@ import com.kaoyan.platform.question.vo.ImportResultVO;
 import com.kaoyan.platform.question.vo.QuestionVO;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,7 +64,7 @@ public class QuestionServiceImpl implements QuestionService {
         question.setAnswer(dto.getAnswer());
         question.setAnalysis(dto.getAnalysis());
         question.setDifficulty(dto.getDifficulty());
-        question.setContentHash(sha256(dto.getContent().trim()));
+        question.setContentHash(Hashing.sha256Hex(dto.getContent().trim()));
         validateOptions(dto.getOptions());
         try {
             questionMapper.insert(question);
@@ -91,7 +89,7 @@ public class QuestionServiceImpl implements QuestionService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "存在不存在的知识点 id");
         }
         validateOptions(dto.getOptions());
-        String hash = sha256(dto.getContent().trim());
+        String hash = Hashing.sha256Hex(dto.getContent().trim());
         Question duplicate = questionMapper.selectByContentHash(hash);
         if (duplicate != null && !duplicate.getId().equals(id)) {
             throw new BusinessException(ErrorCode.CONFLICT, "题目已存在（题干重复）");
@@ -160,7 +158,7 @@ public class QuestionServiceImpl implements QuestionService {
         }
         validateOptions(row.getOptions());
 
-        String hash = sha256(row.getContent().trim());
+        String hash = Hashing.sha256Hex(row.getContent().trim());
         if (!seenHashes.add(hash) || questionMapper.selectByContentHash(hash) != null) {
             result.setDuplicated(result.getDuplicated() + 1);
             return;
@@ -308,20 +306,6 @@ public class QuestionServiceImpl implements QuestionService {
             }
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("选项不是合法 JSON");
-        }
-    }
-
-    private static String sha256(String text) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(64);
-            for (byte b : digest) {
-                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
-                sb.append(Character.forDigit(b & 0xF, 16));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 算法不可用", e);
         }
     }
 }

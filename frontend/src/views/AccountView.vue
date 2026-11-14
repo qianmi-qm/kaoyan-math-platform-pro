@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '../api'
 import { authState, clearAuth, updateUser } from '../auth'
@@ -19,17 +19,30 @@ const emailError = ref('')
 const emailSuccess = ref('')
 const emailLoading = ref(false)
 
+// 跟随全局登录态：token 刷新或 api.me() 回填 email 后，输入框要同步最新值，
+// 不能只在 setup 时取一次快照。
+watch(() => authState.user?.email, (value) => {
+  email.value = value || ''
+})
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 async function saveEmail() {
   emailError.value = ''
   emailSuccess.value = ''
-  if (!email.value.trim()) {
+  const value = email.value.trim()
+  if (!value) {
     emailError.value = '请输入邮箱'
+    return
+  }
+  if (!EMAIL_RE.test(value)) {
+    emailError.value = '邮箱格式不正确，例如 you@example.com'
     return
   }
   emailLoading.value = true
   try {
-    await api.updateEmail({ email: email.value.trim() })
-    updateUser({ email: email.value.trim(), emailVerified: false })
+    await api.updateEmail({ email: value })
+    updateUser({ email: value, emailVerified: false })
     emailSuccess.value = '验证邮件已发送，请查收'
   } catch (e) {
     emailError.value = e.message

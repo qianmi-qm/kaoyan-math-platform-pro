@@ -4,14 +4,16 @@ import com.kaoyan.platform.auth.dto.AdminUserVO;
 import com.kaoyan.platform.auth.dto.UpdateRoleRequest;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
+import com.kaoyan.platform.common.result.PageVO;
 import com.kaoyan.platform.common.support.CurrentUser;
 import com.kaoyan.platform.user.entity.User;
 import com.kaoyan.platform.user.mapper.UserMapper;
-import java.util.List;
 import org.springframework.stereotype.Service;
 
 @Service
 public class AdminUserService {
+
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final UserMapper userMapper;
     private final CurrentUser currentUser;
@@ -21,11 +23,17 @@ public class AdminUserService {
         this.currentUser = currentUser;
     }
 
-    public List<AdminUserVO> list() {
-        return userMapper.selectAll().stream()
+    /** 分页返回：默认第 1 页、每页 20，size 上限 100，避免一次拉全表 */
+    public PageVO<AdminUserVO> list(int page, int size) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
+        int offset = (safePage - 1) * safeSize;
+        var list = userMapper.selectPage(offset, safeSize).stream()
                 .map(user -> new AdminUserVO(user.getId(), user.getUsername(),
                         user.getRole(), user.getCreatedAt()))
                 .toList();
+        long total = userMapper.countAll();
+        return new PageVO<>(list, total, safePage, safeSize);
     }
 
     public void updateRole(Long userId, UpdateRoleRequest request) {

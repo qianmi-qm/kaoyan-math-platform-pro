@@ -2,11 +2,13 @@ package com.kaoyan.platform.report.cache;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.report.vo.DailyReportVO;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -20,21 +22,37 @@ public class ReportCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(ReportCacheService.class);
 
+    /**
+     * 当天报告只用 60 秒短 TTL：evict 可能因 Redis 熔断被跳过，
+     * 旧快照最多 60 秒就自愈，不会出现"当天新做的题一天都看不到"。
+     */
+    private static final long TODAY_TTL_SECONDS = 60;
+
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
     private final boolean enabled;
     private final long ttlSeconds;
+    private final Clock clock;
     /** Redis 故障后短暂熔断，避免每个请求都等连接超时 */
     private volatile long unavailableUntil = 0L;
 
+    @Autowired
     public ReportCacheService(StringRedisTemplate redis,
                               ObjectMapper objectMapper,
                               @Value("${app.cache.report.enabled:true}") boolean enabled,
-                              @Value("${app.cache.report.ttl-seconds:90000}") long ttlSeconds) {
+                              @Value("${app.cache.report.ttl-seconds:90000}") long ttlSeconds,
+                              Clock clock) {
         this.redis = redis;
         this.objectMapper = objectMapper;
         this.enabled = enabled;
         this.ttlSeconds = ttlSeconds;
+        this.clock = clock;
+    }
+
+    /** 单测入口：不注入 Clock 时按系统时区判断"今天" */
+    ReportCacheService(StringRedisTemplate redis, ObjectMapper objectMapper,
+                       boolean enabled, long ttlSeconds) {
+        this(redis, objectMapper, enabled, ttlSeconds, Clock.systemDefaultZone());
     }
 
     public DailyReportVO get(Long userId, LocalDate date) {
@@ -55,8 +73,10 @@ public class ReportCacheService {
             return;
         }
         try {
-            // TTL 加随机抖动，避免同一批 key 同时过期造成雪崩
-            long ttl = ttlSeconds + ThreadLocalRandom.current().nextLong(600);
+            long ttl = date.equals(LocalDate.now(clock))
+                    ? TODAY_TTL_SECONDS
+                    // 历史日期加随机抖动，避免同一批 key 同时过期造成雪崩
+                    : ttlSeconds + ThreadLocalRandom.current().nextLong(600);
             redis.opsForValue().set(key(userId, date),
                     objectMapper.writeValueAsString(report), Duration.ofSeconds(ttl));
         } catch (Exception e) {

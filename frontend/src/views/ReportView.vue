@@ -98,7 +98,13 @@ function renderTrendChart() {
 function renderRadarChart() {
   const el = document.getElementById('radar-chart')
   const list = report.value?.kpMasteryList
-  if (!el || !list?.length) return
+  if (!el || !list?.length) {
+    // 知识点不足 3 个时容器被 v-if 卸掉，旧的 radarChart 仍持有已卸载的 DOM；
+    // 不销毁的话后续 resize 会对着失效实例调用。
+    radarChart?.dispose()
+    radarChart = null
+    return
+  }
   if (radarChart) radarChart.dispose()
   radarChart = echarts.init(el)
   const topKps = list.slice(0, 6)

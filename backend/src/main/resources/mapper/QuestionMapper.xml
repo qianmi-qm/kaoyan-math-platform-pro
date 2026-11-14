@@ -84,16 +84,37 @@
     SELECT kp_id FROM question_kp WHERE question_id = #{questionId}
   </select>
 
-  <!-- kpId 为空即"随机抽题"（RANDOM 模式复用本语句）。
-       ORDER BY RAND() 会全表扫描+排序，数据量小时可接受；量大再谈优化（决策日志素材）。
-       userId 为 v1 预留：将来用于排除已练过的题。 -->
-  <select id="selectRandomByKp" resultMap="questionMap">
+  <!-- 随机抽题（kpId 为空即 RANDOM 模式；userId 为 v1 预留：将来用于排除已练过的题）。
+       不用 ORDER BY RAND()：那会全表扫描 + 排序，题量上万后每次开练都很贵。
+       先从 [1, MAX(id)] 随机一个起点，再按主键顺序取 n 条，走主键范围扫描。
+       起点放在带聚合的派生表里，保证整条语句只算一次随机值（避免逐行重新 RAND）。
+       起点靠近表尾或 id 有空洞时可能不足 n 条，由 QuestionMapper 的回绕查询补齐。 -->
+  <select id="selectRandomFromId" resultMap="questionMap">
     SELECT <include refid="colsQ"/>
     FROM question q
     <if test="kpId != null">
       JOIN question_kp qk ON qk.question_id = q.id AND qk.kp_id = #{kpId}
     </if>
-    ORDER BY RAND()
+    JOIN (SELECT FLOOR(RAND() * COALESCE(MAX(id), 0)) + 1 AS start_id FROM question) rnd
+    WHERE q.id &gt;= rnd.start_id
+    ORDER BY q.id
+    LIMIT #{n}
+  </select>
+
+  <!-- 回绕补取：从表头按 id 顺序取，排除上一段已经抽中的 id，保证同批次不重复 -->
+  <select id="selectRandomExcluding" resultMap="questionMap">
+    SELECT <include refid="colsQ"/>
+    FROM question q
+    <if test="kpId != null">
+      JOIN question_kp qk ON qk.question_id = q.id AND qk.kp_id = #{kpId}
+    </if>
+    <where>
+      <if test="excludeIds != null and excludeIds.size() > 0">
+        q.id NOT IN
+        <foreach collection="excludeIds" item="excludeId" open="(" separator="," close=")">#{excludeId}</foreach>
+      </if>
+    </where>
+    ORDER BY q.id
     LIMIT #{n}
   </select>
 

@@ -19,8 +19,10 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,11 +52,20 @@ public class AiExplanationService {
     private final CurrentUser currentUser;
     private final ObjectMapper objectMapper;
     private final AiChatClient aiChatClient;
-    private final ExecutorService executor = Executors.newFixedThreadPool(4, runnable -> {
-        Thread thread = new Thread(runnable, "ai-explain");
-        thread.setDaemon(true);
-        return thread;
-    });
+    /**
+     * 显式线程池：核心 4、最大 8、队列 32，队列满直接拒绝。
+     * 原来的 newFixedThreadPool 是无界队列，第 5 个用户起会无限排队，
+     * SSE 已连上却长时间没有数据；这里拒绝后立刻回一条 error 事件。
+     */
+    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+            4, 8, 60L, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(32),
+            runnable -> {
+                Thread thread = new Thread(runnable, "ai-explain");
+                thread.setDaemon(true);
+                return thread;
+            },
+            new ThreadPoolExecutor.AbortPolicy());
 
     public AiExplanationService(PracticeRecordMapper practiceRecordMapper,
                                 QuestionMapper questionMapper,
@@ -81,7 +92,12 @@ public class AiExplanationService {
         Long userId = currentUser.getUserId();
         emitter.onTimeout(emitter::complete);
         emitter.onError(error -> emitter.complete());
-        executor.submit(() -> doStream(recordId, userId, emitter));
+        try {
+            executor.execute(() -> doStream(recordId, userId, emitter));
+        } catch (RejectedExecutionException e) {
+            // 排队已满：立刻告诉前端，而不是让 SSE 连接干等
+            sendError(emitter, "当前排队人数过多，请稍后再试");
+        }
     }
 
     private void doStream(Long recordId, Long userId, SseEmitter emitter) {

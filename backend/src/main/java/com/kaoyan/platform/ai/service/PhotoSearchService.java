@@ -12,6 +12,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -34,11 +35,14 @@ public class PhotoSearchService {
     private static final Logger log = LoggerFactory.getLogger(PhotoSearchService.class);
     private static final int MAX_OPTIONS = 8;
     private static final int MAX_STEPS = 12;
+    /** 同时进行中的搜题上限：模型调用是同步阻塞的，并发一高会打满 Tomcat 线程 */
+    private static final int MAX_CONCURRENT_SEARCHES = 4;
 
     private final AiProperties properties;
     private final AiQuotaService quotaService;
     private final ObjectMapper objectMapper;
     private final AiChatClient aiChatClient;
+    private final Semaphore searchPermits = new Semaphore(MAX_CONCURRENT_SEARCHES);
 
     public PhotoSearchService(AiProperties properties, AiQuotaService quotaService,
                               ObjectMapper objectMapper, AiChatClient aiChatClient) {
@@ -76,23 +80,32 @@ public class PhotoSearchService {
                     "拍照搜题未配置视觉模型（请设置 AI_VISION_API_KEY / AI_VISION_BASE_URL）");
         }
 
-        if (!quotaService.tryConsume(userId)) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "今日 AI 次数已用完");
+        // 拿不到许可立刻失败，而不是让请求在 Tomcat 线程上排队等模型
+        if (!searchPermits.tryAcquire()) {
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
+                    "当前搜题人数较多，请稍后再试");
         }
         try {
-            JsonNode response = callVision(baseUrl, apiKey, model, mime, bytes);
-            int tokens = response.path("usage").path("total_tokens").asInt(0);
-            quotaService.addTokens(userId, tokens);
-            PhotoSearchResult result = parse(response, model);
-            result.setQuotaRemaining(quotaService.quota(userId).getRemaining());
-            return result;
-        } catch (BusinessException e) {
-            quotaService.refund(userId);
-            throw e;
-        } catch (Exception e) {
-            quotaService.refund(userId);
-            log.warn("拍照搜题失败：{}", e.getMessage());
-            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "拍照搜题失败，请稍后重试");
+            if (!quotaService.tryConsume(userId)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "今日 AI 次数已用完");
+            }
+            try {
+                JsonNode response = callVision(baseUrl, apiKey, model, mime, bytes);
+                int tokens = response.path("usage").path("total_tokens").asInt(0);
+                quotaService.addTokens(userId, tokens);
+                PhotoSearchResult result = parse(response, model);
+                result.setQuotaRemaining(quotaService.quota(userId).getRemaining());
+                return result;
+            } catch (BusinessException e) {
+                quotaService.refund(userId);
+                throw e;
+            } catch (Exception e) {
+                quotaService.refund(userId);
+                log.warn("拍照搜题失败：{}", e.getMessage());
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "拍照搜题失败，请稍后重试");
+            }
+        } finally {
+            searchPermits.release();
         }
     }
 

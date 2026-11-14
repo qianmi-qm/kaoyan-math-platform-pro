@@ -22,6 +22,7 @@ import java.util.Locale;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
@@ -87,6 +88,7 @@ public class AuthService {
 
     public AuthResponse login(LoginRequest request, String ip) {
         String username = request.getUsername().trim();
+        // checkLogin 已经用 INCR 占位记了一次尝试，失败时无需再计数
         rateLimiter.checkLogin(username, ip);
         User user = userMapper.selectByUsername(username);
         boolean hasHash = user != null && StringUtils.hasText(user.getPasswordHash());
@@ -96,9 +98,9 @@ public class AuthService {
             if (!hasHash) {
                 passwordEncoder.matches(request.getPassword(), dummyHash);
             }
-            rateLimiter.onLoginFailure(username, ip);
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
+        // 成功登录：退还占位，数量不占用失败额度
         rateLimiter.onLoginSuccess(username, ip);
         return buildResponse(user);
     }
@@ -119,14 +121,17 @@ public class AuthService {
 
     public AuthResponse refresh(RefreshRequest request) {
         LoginUser parsed = jwtService.parseRefresh(request.getRefreshToken());
-        User user = userMapper.selectById(parsed.id());
-        int version = user == null || user.getTokenVersion() == null ? 0 : user.getTokenVersion();
-        if (user == null || parsed.tokenVersion() != version) {
+        // 校验与轮换合成一条原子 UPDATE：两个并发 refresh 只有一个能让版本 +1，
+        // 另一个影响行数为 0，直接判为失效，同一个 refreshToken 不会被用两次。
+        int rotated = userMapper.bumpTokenVersionIfMatch(parsed.id(), parsed.tokenVersion());
+        if (rotated == 0) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录已失效，请重新登录");
         }
-        // refresh token 单次使用：轮换后旧 access/refresh 全部失效
-        userMapper.bumpTokenVersion(user.getId());
-        user.setTokenVersion(version + 1);
+        User user = userMapper.selectById(parsed.id());
+        if (user == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录已失效，请重新登录");
+        }
+        user.setTokenVersion(parsed.tokenVersion() + 1);
         return buildResponse(user);
     }
 
@@ -152,6 +157,12 @@ public class AuthService {
         rateLimiter.onForgot(email, ip);
     }
 
+    /**
+     * 重置密码："消费 token + 改密码"必须同一个事务。
+     * 否则改密码失败时 token 已被标记使用，链接永久失效而密码没变。
+     * 本方法由 AuthController 从外部调用，事务代理才会生效（同类内部自调用不生效）。
+     */
+    @Transactional
     public void resetPassword(ResetPasswordRequest request) {
         Long userId = tokenService.consume(request.getToken(), AuthTokenService.RESET_PASSWORD);
         User user = userMapper.selectById(userId);
@@ -180,6 +191,8 @@ public class AuthService {
         userMapper.updateEmail(current.getId(), email);
         current.setEmail(email);
         current.setEmailVerified(false);
+        // 频控放在校验之后、真正发信之前：只拦截会触发发信的请求
+        rateLimiter.checkEmailSend(current.getId());
         sendVerify(current);
     }
 
@@ -191,6 +204,7 @@ public class AuthService {
         if (Boolean.TRUE.equals(current.getEmailVerified())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "邮箱已验证");
         }
+        rateLimiter.checkEmailSend(current.getId());
         sendVerify(current);
     }
 

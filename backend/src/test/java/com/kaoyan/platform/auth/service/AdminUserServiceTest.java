@@ -35,16 +35,20 @@ class AdminUserServiceTest {
     }
 
     @Test
-    @DisplayName("用户列表：返回角色")
+    @DisplayName("用户列表：分页返回角色")
     void listsUsers() {
         User user = new User();
         user.setId(2L);
         user.setUsername("bob");
         user.setRole("USER");
-        when(userMapper.selectAll()).thenReturn(List.of(user));
+        when(userMapper.selectPage(0, 20)).thenReturn(List.of(user));
+        when(userMapper.countAll()).thenReturn(1L);
 
-        assertEquals("bob", service.list().get(0).getUsername());
-        assertEquals("USER", service.list().get(0).getRole());
+        var page = service.list(1, 20);
+
+        assertEquals("bob", page.getList().get(0).getUsername());
+        assertEquals("USER", page.getList().get(0).getRole());
+        assertEquals(1L, page.getTotal());
     }
 
     @Test

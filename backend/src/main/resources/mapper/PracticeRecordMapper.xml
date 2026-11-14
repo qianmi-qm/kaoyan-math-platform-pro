@@ -52,11 +52,13 @@
     ORDER BY id
   </select>
 
+  <!-- 学习概览用：90 天窗口兜底 5000 条，防止长期活跃用户一次拉出巨量明细 -->
   <select id="selectByUserAndDateRange" resultMap="recordMap">
     SELECT <include refid="cols"/>
     FROM practice_record
     WHERE user_id = #{userId} AND practice_date BETWEEN #{from} AND #{to}
     ORDER BY id
+    LIMIT 5000
   </select>
 
   <!-- 掌握度输入：只要已判分的记录（未自评的 NULL 不参与正确率），最新在前 -->

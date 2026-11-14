@@ -1,14 +1,18 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import api from '../api'
 import { renderMath } from '../utils/math'
 
 const questions = ref([])
 const kps = ref([])
 const total = ref(0)
+const page = ref(1)
+const pageSize = 20
 const error = ref('')
 const message = ref('')
 const editingId = ref(null)
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 const form = reactive({
   type: 1,
@@ -23,14 +27,17 @@ const form = reactive({
 async function load() {
   error.value = ''
   try {
-    const data = await api.listQuestions({ page: 1, size: 30 })
+    const data = await api.listQuestions({ page: page.value, size: pageSize })
     questions.value = data.records
     total.value = data.total
-    kps.value = await api.listKnowledgePoints()
+    if (!kps.value.length) kps.value = await api.listKnowledgePoints()
   } catch (e) {
     error.value = e.message
   }
 }
+
+function prevPage() { if (page.value > 1) { page.value--; load() } }
+function nextPage() { if (page.value < totalPages.value) { page.value++; load() } }
 
 function resetForm() {
   editingId.value = null
@@ -137,6 +144,13 @@ onMounted(load)
         </div>
         <button @click="edit(q)" class="text-xs text-indigo-600 hover:text-indigo-800 shrink-0">编辑</button>
       </div>
+      <div v-if="!questions.length" class="p-6 text-center text-sm text-slate-400">当前页没有题目</div>
     </section>
+
+    <div v-if="total > 0" class="flex items-center justify-center gap-3 text-sm">
+      <button @click="prevPage" :disabled="page <= 1" class="btn-secondary !px-3 !py-1.5">上一页</button>
+      <span class="text-xs text-slate-400">第 {{ page }} / {{ totalPages }} 页</span>
+      <button @click="nextPage" :disabled="page >= totalPages" class="btn-secondary !px-3 !py-1.5">下一页</button>
+    </div>
   </div>
 </template>

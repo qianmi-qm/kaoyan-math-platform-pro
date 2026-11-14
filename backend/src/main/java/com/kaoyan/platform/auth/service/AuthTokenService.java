@@ -4,9 +4,7 @@ import com.kaoyan.platform.auth.entity.AuthToken;
 import com.kaoyan.platform.auth.mapper.AuthTokenMapper;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.kaoyan.platform.common.support.Hashing;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,14 +35,14 @@ public class AuthTokenService {
         AuthToken token = new AuthToken();
         token.setUserId(userId);
         token.setType(type);
-        token.setTokenHash(sha256(raw));
+        token.setTokenHash(Hashing.sha256Hex(raw));
         token.setExpiresAt(LocalDateTime.now(clock).plus(ttl));
         tokenMapper.insert(token);
         return raw;
     }
 
     public Long consume(String raw, String expectedType) {
-        AuthToken token = tokenMapper.selectByHash(sha256(raw));
+        AuthToken token = tokenMapper.selectByHash(Hashing.sha256Hex(raw));
         if (token == null || !expectedType.equals(token.getType())
                 || token.getUsedAt() != null
                 || token.getExpiresAt().isBefore(LocalDateTime.now(clock))) {
@@ -55,20 +53,5 @@ public class AuthTokenService {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "链接已被使用");
         }
         return token.getUserId();
-    }
-
-    private String sha256(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(64);
-            for (byte b : digest) {
-                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
-                sb.append(Character.forDigit(b & 0xF, 16));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 不可用", e);
-        }
     }
 }

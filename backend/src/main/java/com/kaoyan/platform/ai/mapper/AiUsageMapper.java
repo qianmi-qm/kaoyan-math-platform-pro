@@ -8,9 +8,12 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface AiUsageMapper {
 
+    /** 确保 (user_id, usage_date) 计数行存在，初始 count=0 */
+    int ensureRow(@Param("userId") Long userId, @Param("date") LocalDate date);
+
     /**
-     * 原子占一次配额：插入返回 1；更新且 count < limit 返回 2；
-     * 已达上限返回 0。
+     * 原子占一次配额：把 count &lt; limit 写进 WHERE，
+     * 返回 1 表示扣减成功，返回 0 表示当天已达上限。
      */
     int tryConsume(@Param("userId") Long userId,
                    @Param("date") LocalDate date,

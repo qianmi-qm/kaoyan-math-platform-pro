@@ -16,6 +16,10 @@ import org.springframework.stereotype.Component;
 /**
  * 登录/注册限流。优先用 Redis 计数器，多实例共享；Redis 不可用时降级到本地内存。
  * 登录：username+IP 5 次/5 分钟，IP 30 次/5 分钟；注册：IP 10 次/小时。
+ * 邮件类操作：每用户 30 秒 1 次、每小时最多 5 次。
+ *
+ * 登录走"先 INCR 占位再判断超限"：先读再写会让并发请求同时读到 0 而全部放行；
+ * 占位后认证成功再 DECR 退还，语义仍然是"失败才计数"。
  */
 @Component
 public class AuthRateLimiter {
@@ -27,6 +31,9 @@ public class AuthRateLimiter {
     static final Duration REGISTER_WINDOW = Duration.ofHours(1);
     static final int FORGOT_MAX = 3;
     static final Duration FORGOT_WINDOW = Duration.ofMinutes(15);
+    static final int EMAIL_MAX_PER_HOUR = 5;
+    static final Duration EMAIL_HOUR_WINDOW = Duration.ofHours(1);
+    static final Duration EMAIL_MIN_INTERVAL = Duration.ofSeconds(30);
     private static final long CLEANUP_EVERY = 256;
     private static final long REDIS_RETRY_MS = 30_000L;
     private static final int MAX_LOCAL_COUNTERS = 20_000;
@@ -51,20 +58,51 @@ public class AuthRateLimiter {
         this.redis = redis;
     }
 
+    /**
+     * 登录限流：用 INCR 占位后再判断，避免"先查再写"下并发请求全部放行。
+     * 认证成功由 onLoginSuccess 把这次占位退还（DECR）；失败保留占位，相当于计一次失败。
+     */
     public void checkLogin(String username, String ip) {
-        check("login:" + username.toLowerCase() + ":" + ip, LOGIN_MAX_FAILURES, LOGIN_WINDOW);
-        check("login-ip:" + ip, LOGIN_IP_MAX_FAILURES, LOGIN_WINDOW);
+        String userKey = "login:" + username.toLowerCase() + ":" + ip;
+        String ipKey = "login-ip:" + ip;
+        String message = limitMessage(LOGIN_WINDOW);
+        reserve(userKey, LOGIN_MAX_FAILURES, LOGIN_WINDOW, message);
+        try {
+            reserve(ipKey, LOGIN_IP_MAX_FAILURES, LOGIN_WINDOW, message);
+        } catch (BusinessException e) {
+            // 第二个维度被拦：回退第一维的占位，避免用户维度计数被越顶越高
+            release(userKey);
+            throw e;
+        }
     }
 
+    /**
+     * 失败计数。生产路径上失败已由 checkLogin 的占位完成，这里保留给直接调用方，
+     * 重复调用只会多计一次，不影响限流上限的判断。
+     */
     public void onLoginFailure(String username, String ip) {
         increment("login:" + username.toLowerCase() + ":" + ip, LOGIN_WINDOW);
         increment("login-ip:" + ip, LOGIN_WINDOW);
     }
 
+    /** 认证成功：退还 checkLogin 的占位，让成功登录不占用失败额度 */
     public void onLoginSuccess(String username, String ip) {
-        String key = "login:" + username.toLowerCase() + ":" + ip;
-        deleteRedis(key);
-        counters.remove(key);
+        release("login:" + username.toLowerCase() + ":" + ip);
+        release("login-ip:" + ip);
+    }
+
+    /** 改邮箱 / 重发验证邮件：每用户 30 秒 1 次、每小时最多 5 次 */
+    public void checkEmailSend(Long userId) {
+        String burstKey = "email-send:" + userId + ":30s";
+        String hourKey = "email-send:" + userId + ":1h";
+        reserve(burstKey, 1, EMAIL_MIN_INTERVAL, "发送过于频繁，请 30 秒后再试");
+        try {
+            reserve(hourKey, EMAIL_MAX_PER_HOUR, EMAIL_HOUR_WINDOW,
+                    "发送过于频繁，请稍后再试");
+        } catch (BusinessException e) {
+            release(burstKey);
+            throw e;
+        }
     }
 
     public void checkRegister(String ip) {
@@ -133,15 +171,92 @@ public class AuthRateLimiter {
         }
     }
 
-    private void deleteRedis(String key) {
-        if (redis == null || System.currentTimeMillis() < redisDownUntil) {
+    /**
+     * 占位：先 INCR 再判断上限。超过上限时把这次占位回退再抛异常，
+     * 计数只反映"通过校验的尝试"，不会被反复重试无限顶大。
+     */
+    private void reserve(String key, int max, Duration window, String message) {
+        if (reserveRedis(key, max, window, message)) {
             return;
         }
+        reserveLocal(key, max, window, message);
+    }
+
+    /** 退还一次占位（认证成功 / 第二个维度被拦时用） */
+    private void release(String key) {
+        if (releaseRedis(key)) {
+            return;
+        }
+        releaseLocal(key);
+    }
+
+    private boolean reserveRedis(String key, int max, Duration window, String message) {
+        if (redis == null || System.currentTimeMillis() < redisDownUntil) {
+            return false;
+        }
         try {
-            redis.delete(key);
+            Long count = redis.opsForValue().increment(key);
+            if (count != null && count == 1L) {
+                // 第一次 INCR 后必须立刻设过期，否则计数器永不过期
+                redis.expire(key, window);
+            }
+            if (count != null && count > max) {
+                redis.opsForValue().decrement(key);
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, message);
+            }
+            return true;
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             markRedisDown();
+            return false;
         }
+    }
+
+    private boolean releaseRedis(String key) {
+        if (redis == null || System.currentTimeMillis() < redisDownUntil) {
+            return false;
+        }
+        try {
+            Long count = redis.opsForValue().decrement(key);
+            if (count != null && count < 0) {
+                // key 已过期时 DECR 会造出 -1，清掉避免长期负数
+                redis.delete(key);
+            }
+            return true;
+        } catch (Exception e) {
+            markRedisDown();
+            return false;
+        }
+    }
+
+    private void reserveLocal(String key, int max, Duration window, String message) {
+        cleanupIfNeeded();
+        Counter counter = counters.computeIfAbsent(key, ignored -> new Counter(clock.instant()));
+        synchronized (counter) {
+            resetIfExpired(counter, window);
+            counter.count++;
+            if (counter.count > max) {
+                counter.count--;
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, message);
+            }
+        }
+    }
+
+    private void releaseLocal(String key) {
+        Counter counter = counters.get(key);
+        if (counter == null) {
+            return;
+        }
+        synchronized (counter) {
+            if (counter.count > 0) {
+                counter.count--;
+            }
+        }
+    }
+
+    private String limitMessage(Duration window) {
+        return "请求过于频繁，请 " + window.toMinutes() + " 分钟后再试";
     }
 
     private void checkLocal(String key, int max, Duration window) {

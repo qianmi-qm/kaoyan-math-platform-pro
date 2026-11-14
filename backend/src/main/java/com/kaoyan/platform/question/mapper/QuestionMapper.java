@@ -1,6 +1,7 @@
 package com.kaoyan.platform.question.mapper;
 
 import com.kaoyan.platform.question.entity.Question;
+import java.util.ArrayList;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -37,8 +38,37 @@ public interface QuestionMapper {
 
     List<Long> selectKpIds(@Param("questionId") Long questionId);
 
-    /** 随机抽题（练习模块用）：按知识点抽 n 道 */
-    List<Question> selectRandomByKp(@Param("kpId") Long kpId, @Param("userId") Long userId, @Param("n") int n);
+    /**
+     * 随机抽题（练习模块用）：按知识点抽 n 道。
+     *
+     * <p>不再用 ORDER BY RAND()（题量上万后每次开练都是全表扫描 + 排序），改为：
+     * <ol>
+     *   <li>随机取一个 id 起点，按 id &gt;= 起点取 n 条（主键范围扫描）；</li>
+     *   <li>不足 n 条（起点靠近表尾或 id 有空洞）时，从表头按 id 补一次，排除已抽中的 id。</li>
+     * </ol>
+     * 两次都按主键有序扫描，同一批次内不会重复；极端情况下（题量少于 n）才可能少于 n 条。
+     */
+    default List<Question> selectRandomByKp(@Param("kpId") Long kpId,
+                                            @Param("userId") Long userId,
+                                            @Param("n") int n) {
+        if (n <= 0) {
+            return List.of();
+        }
+        List<Question> picked = new ArrayList<>(selectRandomFromId(kpId, n));
+        if (picked.size() < n) {
+            List<Long> excludeIds = picked.stream().map(Question::getId).toList();
+            picked.addAll(selectRandomExcluding(kpId, excludeIds, n - picked.size()));
+        }
+        return picked;
+    }
+
+    /** 随机起点之后按主键顺序取 n 条 */
+    List<Question> selectRandomFromId(@Param("kpId") Long kpId, @Param("n") int n);
+
+    /** 回绕补取：从头按 id 取 n 条，排除已抽中的题 */
+    List<Question> selectRandomExcluding(@Param("kpId") Long kpId,
+                                         @Param("excludeIds") List<Long> excludeIds,
+                                         @Param("n") int n);
 
     /** 错题重练：取该用户最近答错的题 */
     List<Question> selectWrongQuestions(@Param("userId") Long userId, @Param("n") int n);

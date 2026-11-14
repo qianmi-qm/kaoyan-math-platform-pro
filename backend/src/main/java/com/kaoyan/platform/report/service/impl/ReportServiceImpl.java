@@ -206,9 +206,13 @@ public class ReportServiceImpl implements ReportService {
     /**
      * 趋势图：区间内逐日返回，缺数据的日期补 0，避免前端图出现断点。
      * 最多 92 天；历史日期会按需生成快照，今天实时算。
+     *
+     * <p>先用 selectRange 一次取回区间内已有快照，只对缺失日期补算：
+     * 逐日调 getDaily 会让 90 天区间产生 500+ 条 SQL。
+     * 这里刻意不加 @Transactional —— 每天的补算是独立的幂等 upsert，
+     * 放在事务外可以让单天失败不拖垮整段查询，短事务也更容易释放连接。
      */
     @Override
-    @Transactional
     public List<DailyReportVO> getRange(LocalDate from, LocalDate to) {
         if (from == null || to == null || from.isAfter(to)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "日期区间不合法");
@@ -218,8 +222,32 @@ public class ReportServiceImpl implements ReportService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "最多查询 92 天");
         }
         LocalDate today = LocalDate.now(clock);
+        LocalDate end = to.isAfter(today) ? today : to;
         List<DailyReportVO> result = new ArrayList<>();
-        for (LocalDate date = from; !date.isAfter(to) && !date.isAfter(today); date = date.plusDays(1)) {
+        if (end.isBefore(from)) {
+            return result;
+        }
+        Long userId = currentUser.getUserId();
+
+        Map<LocalDate, DailyReport> stored = new HashMap<>();
+        for (DailyReport report : dailyReportMapper.selectRange(userId, from, end)) {
+            stored.put(report.getReportDate(), report);
+        }
+
+        for (LocalDate date = from; !date.isAfter(end); date = date.plusDays(1)) {
+            DailyReportVO cached = reportCache.get(userId, date);
+            if (cached != null) {
+                result.add(cached);
+                continue;
+            }
+            DailyReport snapshot = stored.get(date);
+            // 今天不读快照（当天新做的题要实时体现），与 getDaily 口径一致
+            if (snapshot != null && date.isBefore(today)) {
+                DailyReportVO vo = toVO(snapshot);
+                reportCache.put(userId, date, vo);
+                result.add(vo);
+                continue;
+            }
             result.add(getDaily(date));
         }
         return result;

@@ -109,7 +109,17 @@ public class AuthController {
         return Result.ok();
     }
 
+    /**
+     * 取客户端 IP 用于限流。
+     * X-Forwarded-For / X-Real-IP 是请求头，客户端可以随意伪造，
+     * 所以只有"直连方是内网代理（Nginx / Docker 网络）"时才采信，
+     * 否则回退到 TCP 层地址，避免每次换一个假 IP 绕过登录限流。
+     */
     private String clientIp(HttpServletRequest request) {
+        String remote = request.getRemoteAddr();
+        if (!isTrustedProxy(remote)) {
+            return remote;
+        }
         String realIp = request.getHeader("X-Real-IP");
         if (realIp != null && !realIp.isBlank()) {
             return realIp.trim();
@@ -118,6 +128,29 @@ public class AuthController {
         if (forwarded != null && !forwarded.isBlank()) {
             return forwarded.split(",")[0].trim();
         }
-        return request.getRemoteAddr();
+        return remote;
+    }
+
+    /** 回环地址 + 私有网段（Docker 桥接 172.16/12，常见 overlay 10/8、192.168/16） */
+    private boolean isTrustedProxy(String addr) {
+        if (addr == null || addr.isBlank()) {
+            return false;
+        }
+        if ("::1".equals(addr) || addr.startsWith("127.")) {
+            return true;
+        }
+        if (addr.startsWith("10.") || addr.startsWith("192.168.")) {
+            return true;
+        }
+        if (addr.startsWith("172.")) {
+            String[] parts = addr.split("\\.");
+            try {
+                int second = Integer.parseInt(parts[1]);
+                return second >= 16 && second <= 31;
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 }

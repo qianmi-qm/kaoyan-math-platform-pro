@@ -11,7 +11,15 @@ public interface UserMapper {
 
     User selectById(@Param("id") Long id);
 
+    /** JWT 过滤器专用：只取鉴权需要的四列，避免每个请求读整行 */
+    User selectAuthStateById(@Param("id") Long id);
+
     java.util.List<User> selectAll();
+
+    /** 管理端用户列表分页 */
+    java.util.List<User> selectPage(@Param("offset") int offset, @Param("size") int size);
+
+    long countAll();
 
     User selectByEmail(@Param("email") String email);
 
@@ -32,6 +40,13 @@ public interface UserMapper {
 
     /** 改密/登出：递增 token_version，让该用户所有旧 JWT 失效 */
     int bumpTokenVersion(@Param("id") Long id);
+
+    /**
+     * refresh 轮换专用：只有库里版本仍等于 expectedVersion 时才 +1。
+     * 返回 0 说明另一个并发 refresh 已经先轮换过，本次必须判为失效。
+     */
+    int bumpTokenVersionIfMatch(@Param("id") Long id,
+                                @Param("expectedVersion") int expectedVersion);
 
     /** 关闭 demo 时清掉 known demo 密码，避免“关了开关仍能登录” */
     int clearDemoUser(@Param("id") Long id);

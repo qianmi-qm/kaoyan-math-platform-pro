@@ -15,14 +15,18 @@ const loading = ref(false)
 const importFile = ref(null)
 const importResult = ref(null)
 const error = ref('')
+// 知识点下拉的加载错误要单独存：loadQuestions 开头的 error.value = '' 会把 kp 的报错冲掉，
+// 用户只会看到一个空下拉而不知道原因。
+const kpError = ref('')
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 async function loadKps() {
+  kpError.value = ''
   try {
     kpList.value = await api.listKnowledgePoints()
   } catch (e) {
-    error.value = e.message
+    kpError.value = e.message
   }
 }
 
@@ -63,6 +67,13 @@ async function handleImport() {
   }
 }
 
+function onFileChange(event) {
+  importFile.value = event.target.files?.[0] || null
+  // 清空原生输入值：否则再选同名文件不会触发 change，导入看起来"没反应"。
+  // 已选中的 File 对象仍被 importFile 持有，不受影响。
+  event.target.value = ''
+}
+
 onMounted(() => { loadKps(); loadQuestions() })
 </script>
 
@@ -84,6 +95,10 @@ onMounted(() => { loadKps(); loadQuestions() })
       <span class="mt-0.5">!</span><span>{{ error }}</span>
     </div>
 
+    <div v-if="kpError" class="flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+      <span class="mt-0.5">!</span><span>知识点加载失败：{{ kpError }}</span>
+    </div>
+
     <section class="app-card p-4 sm:p-5">
       <div class="flex flex-wrap items-center gap-3">
         <div class="relative">
@@ -102,7 +117,7 @@ onMounted(() => { loadKps(); loadQuestions() })
 
         <template v-if="isAdmin()">
           <label class="btn-secondary cursor-pointer">
-            <input type="file" accept=".xlsx,.xls" @change="e => importFile = e.target.files[0]" class="hidden">
+            <input type="file" accept=".xlsx,.xls" @change="onFileChange" class="hidden">
             {{ importFile ? importFile.name : '批量导入 Excel' }}
           </label>
           <button

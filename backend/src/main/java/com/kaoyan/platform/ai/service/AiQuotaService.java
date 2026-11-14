@@ -27,7 +27,10 @@ public class AiQuotaService {
         if (dailyQuota <= 0) {
             return false;
         }
-        return usageMapper.tryConsume(userId, LocalDate.now(clock), dailyQuota) > 0;
+        LocalDate today = LocalDate.now(clock);
+        // 先补计数行，再条件自增：两步都不依赖 JDBC 驱动的 affected-rows 语义
+        usageMapper.ensureRow(userId, today);
+        return usageMapper.tryConsume(userId, today, dailyQuota) > 0;
     }
 
     public AiQuotaVO quota(Long userId) {

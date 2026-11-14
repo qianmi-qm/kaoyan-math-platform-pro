@@ -27,12 +27,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /** 近 N 天整体学习分析：与“今日报告”分开，避免拿一天的数据冒充整体。 */
 @Service
 public class LearningOverviewService {
 
+    private static final Logger log = LoggerFactory.getLogger(LearningOverviewService.class);
     private static final String[] TYPE_LABELS = {"", "单选", "填空", "大题"};
     private static final String[] DIFFICULTY_LABELS = {"", "易", "中", "难"};
 
@@ -73,7 +76,7 @@ public class LearningOverviewService {
         vo.setByType(List.of());
         vo.setByDifficulty(List.of());
         vo.setSuggestions(List.of());
-        vo.setReviewStats(safeReviewStats());
+        vo.setReviewStats(safeReviewStats(userId));
 
         if (records.isEmpty()) {
             vo.getSuggestions().add(new ActionSuggestionVO(
@@ -237,10 +240,12 @@ public class LearningOverviewService {
         vo.setSuggestions(suggestions.stream().limit(4).toList());
     }
 
-    private ReviewStatsVO safeReviewStats() {
+    private ReviewStatsVO safeReviewStats(Long userId) {
         try {
             return reviewService.stats();
         } catch (Exception e) {
+            // 复习统计挂了不应该拖垮整个概览，但必须留痕，否则线上坏了也无声无息
+            log.warn("加载复习统计失败，userId={}", userId, e);
             return null;
         }
     }

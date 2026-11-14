@@ -14,22 +14,31 @@ const durationText = computed(() => {
   return minutes < 60 ? `${minutes} 分钟` : `${(minutes / 60).toFixed(1)} 小时`
 })
 
-async function load() {
+// 递增请求序号：快速切换 7/30/90 天时，只接受最新一次请求的响应。
+let reqId = 0
+
+async function load(target = days.value) {
+  const id = ++reqId
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.learningOverview(days.value)
+    const result = await api.learningOverview(target)
+    if (id !== reqId) return
+    data.value = result
+    // 只有数据被采纳时才切换高亮，保证按钮选中的窗口与展示的数据一致。
+    days.value = target
   } catch (e) {
+    if (id !== reqId) return
     error.value = e.message
     data.value = null
   } finally {
-    loading.value = false
+    if (id === reqId) loading.value = false
   }
 }
 
 function switchDays(next) {
-  days.value = next
-  load()
+  if (next === days.value && data.value) return
+  load(next)
 }
 
 onMounted(load)

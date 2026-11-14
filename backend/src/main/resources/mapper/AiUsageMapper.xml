@@ -12,12 +12,23 @@
 
   <sql id="cols">id, user_id, usage_date, request_count, token_estimate</sql>
 
-  <insert id="tryConsume">
-    INSERT INTO ai_usage (user_id, usage_date, request_count)
-    VALUES (#{userId}, #{date}, 1)
-    ON DUPLICATE KEY UPDATE
-      request_count = IF(request_count &lt; #{limit}, request_count + 1, request_count)
+  <!-- 先确保当天计数行存在，避免 UPDATE 无行可改被判成"超额" -->
+  <insert id="ensureRow">
+    INSERT IGNORE INTO ai_usage (user_id, usage_date, request_count)
+    VALUES (#{userId}, #{date}, 0)
   </insert>
+
+  <!--
+    用 UPDATE + WHERE 判断是否超额，不要用 INSERT ... ON DUPLICATE KEY UPDATE 的返回值：
+    Connector/J 默认开启 CLIENT_FOUND_ROWS，ODKU 在"命中但值没变"时返回 1，
+    导致 request_count = IF(...) 的写法永远判定成功，配额形同虚设。
+    这里把上限条件放进 WHERE：命中 1 行 = 扣减成功，0 行 = 已超额。
+  -->
+  <update id="tryConsume">
+    UPDATE ai_usage
+    SET request_count = request_count + 1
+    WHERE user_id = #{userId} AND usage_date = #{date} AND request_count &lt; #{limit}
+  </update>
 
   <select id="selectByUserAndDate" resultMap="usageMap">
     SELECT <include refid="cols"/>

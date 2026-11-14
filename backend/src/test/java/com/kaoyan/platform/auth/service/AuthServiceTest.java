@@ -106,6 +106,7 @@ class AuthServiceTest {
         user.setTokenVersion(0);
         when(jwtService.parseRefresh("old-refresh"))
                 .thenReturn(new com.kaoyan.platform.auth.security.LoginUser(2L, "alice", 0));
+        when(userMapper.bumpTokenVersionIfMatch(2L, 0)).thenReturn(1);
         when(userMapper.selectById(2L)).thenReturn(user);
         when(jwtService.generate(2L, "alice", 1)).thenReturn("new-access");
         when(jwtService.generateRefresh(2L, "alice", 1)).thenReturn("new-refresh");
@@ -117,7 +118,8 @@ class AuthServiceTest {
 
         assertEquals("new-access", response.getToken());
         assertEquals("new-refresh", response.getRefreshToken());
-        verify(userMapper).bumpTokenVersion(2L);
+        // 校验与轮换由同一条带版本条件的 UPDATE 完成
+        verify(userMapper).bumpTokenVersionIfMatch(2L, 0);
     }
 
     @Test
