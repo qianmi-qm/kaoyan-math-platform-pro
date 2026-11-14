@@ -15,4 +15,8 @@ public class ReviewTaskVO {
     private Integer stage;
     private LocalDate nextReviewDate;
     private Boolean overdue;   // nextReviewDate 早于今天 → true（顺延补做）
+
+    /** 复习场景需要自评对错，答案与解析随队列下发（仅本人的错题） */
+    private String answer;
+    private String analysis;
 }

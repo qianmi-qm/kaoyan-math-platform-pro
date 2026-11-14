@@ -19,7 +19,8 @@ public interface ReviewService {
 
     /**
      * L5：答错入队（由 PracticeServiceImpl.submit 调用）。
-     * 已有 active 记录 → 重置 stage=0、next=+1 天；没有 → 新建。
+     * 已有 active 记录 → upsert 重置为初始难度/稳定度；没有 → 新建。
+     * 首次复习日期 = 答错当天，用户能立刻在「今日复习」看到这道题。
      */
     void enqueueIfWrong(Long userId, Long questionId);
 

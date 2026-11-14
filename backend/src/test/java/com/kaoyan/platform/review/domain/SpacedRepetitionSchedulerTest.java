@@ -110,9 +110,9 @@ class SpacedRepetitionSchedulerTest {
     }
 
     @Test
-    @DisplayName("首次入队次日复习")
+    @DisplayName("首次入队当天即可复习")
     void firstReviewDate() {
-        assertEquals(LocalDate.of(2026, 8, 11), SpacedRepetitionScheduler.firstReviewDate(AUG_10));
+        assertEquals(AUG_10, SpacedRepetitionScheduler.firstReviewDate(AUG_10));
     }
 
     @Test
