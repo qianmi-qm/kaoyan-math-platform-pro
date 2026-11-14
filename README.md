@@ -1,6 +1,6 @@
 # 考研高等数学学习平台（v3）
 
-Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 艾宾浩斯复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每日配额、修改密码、邮箱验证与找回密码**；69 个测试全绿，Docker Compose 四容器（MySQL / Redis / 后端 / 前端）实际启动验证通过。
+Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每日配额、修改密码、邮箱验证与找回密码**；后端 101 个单测 + 前端 38 个单测 + 3 条端到端用例全绿，Docker Compose 四容器（MySQL / Redis / 后端 / 前端）实际启动验证通过。
 
 > 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。
 
@@ -13,8 +13,11 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | `mvn compile` | BUILD SUCCESS |
 | `SkeletonSmokeTest`（4 个用例） | 全绿 |
 | `MasteryCalculatorTest`（10 个用例） | 全绿 |
-| `EbbinghausSchedulerTest`（8 个用例） | 全绿 |
-| `mvn test` | 69/69 通过 |
+| `EbbinghausSchedulerTest`（阶段推进） | 全绿 |
+| `SpacedRepetitionSchedulerTest`（DSR 公式与毕业阈值） | 全绿 |
+| `mvn test` | 101/101 通过 |
+| `npm test`（Vitest） | 38/38 通过 |
+| `npm run test:e2e`（Playwright） | 3/3 通过 |
 | v1 业务链路（L1～L6） | 通过（v1 历史记录已清理） |
 | v3 认证 / 多用户 | 登录、注册、401、user_id 隔离通过 |
 | v3 权限 | 普通用户题库写接口/详情 403；管理员可导入 |
@@ -35,7 +38,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | AI 错题讲解 | SSE 首调 / 二次读库 / 无 key 降级通过 |
 | Docker Compose | 四容器 `up`（3307 / 8080 / 5173；Redis 内部） |
 
-红灯不是缺陷，是完成定义——现在 69 个测试已经全部转绿。
+红灯不是缺陷，是完成定义——当前 142 个测试（101 后端 + 38 前端 + 3 端到端）已全部转绿。
 
 ## 验证记录（2026-10-19）
 
@@ -75,7 +78,7 @@ L1～L5 已完成，下表保留作为 v1 复习参考；v2 的 Redis/AI 已并�
 | L2 | 题库：录入 / 分页 / Excel 导入 | `QuestionServiceImpl` 全部方法可用 | `question/**`、`QuestionMapper.xml` |
 | L3 | 练习：选题 / 服务端计时 / 判分 | 练习三接口可用 | `practice/**` |
 | L4 | 报告：聚合 SQL + 掌握度 | `MasteryCalculatorTest` 全绿 | `report/domain`、`ReportServiceImpl` |
-| L5 | 复习：艾宾浩斯调度 | `EbbinghausSchedulerTest` 全绿 + 三接口可用 | `review/**` |
+| L5 | 复习：DSR 间隔调度（间隔 ≥ 180 天毕业） | `SpacedRepetitionSchedulerTest` 全绿 + 三接口可用 | `review/**` |
 | L6 | 前端：四页面 + KaTeX + ECharts | 走通"导入→练习→报告→复习" | `frontend/src/views/**` |
 | L7 | 工程收尾：README / 压测数字 / 简历 bullet | `docker compose up -d --build` 四容器跑通 | 全仓库 |
 
@@ -130,7 +133,12 @@ docker compose up -d --build
 ```bash
 cd backend
 mvn compile        # 编译
-mvn test           # 69 个验收测试全绿
+mvn test           # 101 个验收测试全绿
+
+cd ../frontend
+npm install        # 首次安装（Docker 构建走 npm ci，锁文件已同步）
+npm test           # Vitest：契约层 / token 持久化 / 答案比对 38 个用例
+npm run test:e2e   # Playwright：登录页、忘记密码、注册后进入复习页
 ```
 
 ## 目录结构
@@ -144,12 +152,12 @@ backend/
     question/    # 题库模块（L1/L2）
     practice/    # 练习模块（L3）
     report/      # 报告模块 + MasteryCalculator + Redis 缓存（L4/v2）
-    review/      # 复习模块 + EbbinghausScheduler 调度算法（L5）
+    review/      # 复习模块 + SpacedRepetitionScheduler（DSR 调度）与 EbbinghausScheduler（阶段展示）（L5）
     ai/          # v2：错题 AI 讲解（SSE + 落库 + 降级）
   src/main/resources/
     db/schema.sql        # 11 张表 DDL + 初始数据
     mapper/*.xml         # MyBatis SQL
-  src/test/java/         # 验收测试：69 个用例（冒烟 + 掌握度 + 复习调度 + mapper XML + 练习 + v2/v3 安全/配额/邮件/拍照/历史）
+  src/test/java/         # 验收测试：101 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史）
 frontend/
   src/views/     # 六页面（登录/题库/练习/报告/复习/账号）+ 管理员用户页
   src/auth.js    # token 持久化 / 登录态 / mock 模式 / 多标签同步

@@ -2,13 +2,16 @@ services:
   mysql:
     image: mysql:8.0
     container_name: kaoyan-mysql
+    # 服务器重启、容器崩溃后自动拉起；只有手动 docker compose stop 才停
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: kaoyan
       TZ: Asia/Shanghai
     ports:
-      # 本机 3306 被占用时，可用 MYSQL_PORT=3307 docker compose up 覆盖
-      - "${MYSQL_PORT:-3306}:3306"
+      # 必须绑 127.0.0.1：只给宿主机上的调试工具用。
+      # 写成 "3306:3306" 会监听 0.0.0.0，安全组一旦漏开就是数据库裸奔公网。
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       # 首次启动自动建表 + 初始数据（按文件名字母序执行：schema.sql 先于 seed.sql）
@@ -24,6 +27,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: kaoyan-redis
+    restart: unless-stopped
     command: redis-server --appendonly yes
     volumes:
       - redis-data:/data
@@ -42,6 +46,7 @@ services:
         NO_PROXY: ${NO_PROXY:-}
         MAVEN_OPTS: ${MAVEN_OPTS:-}
     container_name: kaoyan-backend
+    restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
@@ -104,11 +109,15 @@ services:
         HTTPS_PROXY: ${HTTPS_PROXY:-}
         NO_PROXY: ${NO_PROXY:-}
     container_name: kaoyan-frontend
+    restart: unless-stopped
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "5173:80"
+      # 本地默认 5173、监听所有网卡（手机连局域网要用）。
+      # 上线后由宿主机 Nginx 反代，应在 .env 里设 FRONTEND_BIND=127.0.0.1，
+      # 避免 5173 直接暴露公网绕过 HTTPS 和限流。
+      - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:-5173}:80"
 
 volumes:
   mysql-data:
