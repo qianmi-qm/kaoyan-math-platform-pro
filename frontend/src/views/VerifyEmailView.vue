@@ -30,7 +30,7 @@ onMounted(async () => {
       <div class="mb-7 flex items-center gap-2.5">
         <span class="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-serif text-white shadow-lg shadow-indigo-500/25">∫</span>
         <div>
-          <div class="text-base font-bold text-slate-900">研途高数</div>
+          <div class="text-base font-bold text-slate-900">千米考研</div>
           <div class="text-[9px] uppercase tracking-[0.22em] text-slate-400">Math Lab</div>
         </div>
       </div>

@@ -66,7 +66,7 @@ async function submit() {
         <div class="flex items-center gap-3">
           <span class="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 text-2xl font-serif ring-1 ring-white/15">∫</span>
           <div>
-            <div class="text-lg font-bold tracking-tight">研途高数</div>
+            <div class="text-lg font-bold tracking-tight">千米考研</div>
             <div class="text-[10px] uppercase tracking-[0.24em] text-indigo-200/60">Math Lab</div>
           </div>
         </div>
@@ -78,7 +78,7 @@ async function submit() {
             变成下一次<span class="bg-gradient-to-r from-indigo-300 to-violet-300 bg-clip-text text-transparent">得分</span>。
           </h1>
           <p class="mt-6 max-w-md text-[15px] leading-8 text-slate-300/80">
-            题库、练习、日报、艾宾浩斯复习和 AI 拍照搜题，放在一个安静的工作台里。
+            题库、练习、日报、智能复习和 AI 拍照搜题，放在一个安静的工作台里。
           </p>
         </div>
 
@@ -114,7 +114,7 @@ async function submit() {
         <div class="mb-8 flex items-center gap-2.5 lg:hidden">
           <span class="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-serif text-white shadow-lg shadow-indigo-500/25">∫</span>
           <div>
-            <div class="text-base font-bold text-slate-900">研途高数</div>
+            <div class="text-base font-bold text-slate-900">千米考研</div>
             <div class="text-[9px] uppercase tracking-[0.22em] text-slate-400">Math Lab</div>
           </div>
         </div>

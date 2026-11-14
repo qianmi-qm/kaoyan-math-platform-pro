@@ -36,6 +36,10 @@ const username = computed(() => authState.user?.username || (isMockMode() ? 'moc
 const initial = computed(() => username.value.slice(0, 1).toUpperCase())
 const roleLabel = computed(() => (authState.user?.role === 'ADMIN' ? '管理员' : '学习者'))
 
+function isActive(path) {
+  return route.path === path
+}
+
 function logout() {
   userOpen.value = false
   api.logout().catch(() => {}).finally(() => {
@@ -71,23 +75,24 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
   <div v-else class="app-bg relative min-h-screen">
     <div class="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-indigo-100/40 to-transparent"></div>
 
-    <header class="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
+    <header class="sticky top-0 z-30 border-b border-slate-200/60 bg-white/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-xl">
+      <div class="h-0.5 bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500"></div>
       <div class="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:h-16 sm:px-6">
         <RouterLink to="/bank" class="group flex shrink-0 items-center gap-2.5">
-          <span class="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-lg font-serif text-white shadow-lg shadow-indigo-500/25 transition group-hover:scale-105 sm:h-9 sm:w-9 sm:text-xl">∫</span>
+          <span class="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-lg font-serif text-white shadow-lg shadow-indigo-500/30 ring-1 ring-inset ring-white/20 transition duration-300 group-hover:scale-105 group-hover:shadow-indigo-500/40 sm:h-9 sm:w-9 sm:text-xl">∫</span>
           <span class="leading-tight">
-            <span class="block text-[14px] font-bold tracking-tight text-slate-900 sm:text-[15px]">研途高数</span>
+            <span class="block text-[14px] font-bold tracking-tight text-slate-900 sm:text-[15px]">千米考研</span>
             <span class="block text-[8px] font-semibold uppercase tracking-[0.22em] text-slate-400 sm:text-[9px]">Math Lab</span>
           </span>
         </RouterLink>
 
-        <nav class="mx-auto hidden items-center gap-1 rounded-full border border-slate-200/70 bg-slate-50/80 p-1 lg:flex">
+        <nav class="mx-auto hidden items-center gap-1 rounded-full border border-slate-200/70 bg-slate-100/70 p-1 shadow-inner shadow-slate-200/40 lg:flex">
           <RouterLink
             v-for="n in primaryNavs"
             :key="n.to"
             :to="n.to"
             class="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-slate-500 transition hover:text-slate-900"
-            active-class="bg-white text-indigo-600 shadow-sm shadow-slate-200/70"
+            active-class="bg-white text-indigo-600 shadow-sm shadow-slate-300/50 ring-1 ring-slate-200/60"
           >
             <span class="mr-1 text-[11px] opacity-60">{{ n.icon }}</span>{{ n.label }}
           </RouterLink>
@@ -153,24 +158,28 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
     </main>
 
     <footer class="relative mx-auto hidden max-w-6xl items-center justify-between px-6 pb-8 pt-2 text-[11px] text-slate-400 sm:flex">
-      <span>研途高数 · 把每一道错题变成下一次得分</span>
-      <span>v3.9 · 学习数据按账号隔离</span>
+      <span>千米考研 · 把每一道错题变成下一次得分</span>
+      <span>v3.11 · 学习数据按账号隔离</span>
     </footer>
 
     <!-- 手机端底部导航 -->
-    <nav class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
+    <nav class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_16px_rgba(15,23,42,0.06)] backdrop-blur-xl lg:hidden">
       <div class="mx-auto grid h-[62px] max-w-lg grid-cols-5">
         <RouterLink
           v-for="n in mobileNavs"
           :key="n.to"
           :to="n.to"
-          class="flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-slate-400 transition active:scale-95"
-          active-class="!text-indigo-600"
+          class="flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition active:scale-95"
         >
-          <svg class="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="n.icon" />
-          </svg>
-          <span>{{ n.label }}</span>
+          <span
+            class="grid h-7 w-11 place-items-center rounded-full transition duration-200"
+            :class="isActive(n.to) ? 'bg-indigo-50 text-indigo-600' : 'text-slate-400'"
+          >
+            <svg class="h-[21px] w-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="n.icon" />
+            </svg>
+          </span>
+          <span :class="isActive(n.to) ? 'font-semibold text-indigo-600' : 'text-slate-400'">{{ n.label }}</span>
         </RouterLink>
       </div>
     </nav>
