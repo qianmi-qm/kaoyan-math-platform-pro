@@ -3,6 +3,9 @@
 -- 幂等策略：先清空题库与关联表再重建，content_hash 按题干重算
 
 SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES';
+-- 必须显式声明连接字符集：容器初始化时 mysql 客户端默认按 latin1 解析本文件，
+-- 中文会被双重编码成 "è®¡ç®..." 之类的乱码写进库。
+SET NAMES utf8mb4;
 
 DELETE FROM question_kp;
 DELETE FROM question;
