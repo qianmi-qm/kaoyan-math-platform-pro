@@ -18,23 +18,30 @@ Set-Location $root
 $buildDir = Join-Path $root "deploy\build"
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 
-Write-Host "[1/4] Building images (backend + frontend)..." -ForegroundColor Cyan
+Write-Host "[1/3] Building images (backend + frontend)..." -ForegroundColor Cyan
 docker compose build backend frontend
 if ($LASTEXITCODE -ne 0) { throw "image build failed" }
 
-$backendId = (docker compose images -q backend).Trim()
-$frontendId = (docker compose images -q frontend).Trim()
-if (-not $backendId -or -not $frontendId) { throw "cannot resolve image id, check docker compose build output" }
+# Tag by image NAME, not by ID: with the containerd image store the build
+# produces a manifest list whose sha256 is not a taggable image reference.
+$images = docker compose config --images
+$backendImage = ($images | Where-Object { $_ -match '-backend$' } | Select-Object -First 1)
+$frontendImage = ($images | Where-Object { $_ -match '-frontend$' } | Select-Object -First 1)
+if (-not $backendImage -or -not $frontendImage) { throw "cannot resolve image name, check docker-compose.yml" }
 
-docker tag $backendId "kaoyan-backend:$Tag"
-docker tag $frontendId "kaoyan-frontend:$Tag"
+docker tag $backendImage "kaoyan-backend:$Tag"
+if ($LASTEXITCODE -ne 0) { throw "tag backend failed" }
+docker tag $frontendImage "kaoyan-frontend:$Tag"
+if ($LASTEXITCODE -ne 0) { throw "tag frontend failed" }
 Write-Host "    tagged: kaoyan-backend:$Tag / kaoyan-frontend:$Tag"
 
-Write-Host "[2/4] Saving images to deploy\build ..." -ForegroundColor Cyan
 docker save -o "$buildDir\backend.tar" "kaoyan-backend:$Tag"
+if ($LASTEXITCODE -ne 0) { throw "save backend failed" }
 docker save -o "$buildDir\frontend.tar" "kaoyan-frontend:$Tag"
+if ($LASTEXITCODE -ne 0) { throw "save frontend failed" }
+Write-Host "    saved: $buildDir\backend.tar / $buildDir\frontend.tar"
 
-Write-Host "[3/4] Packing source (no deps, no build output)..." -ForegroundColor Cyan
+Write-Host "[2/3] Packing source (no deps, no build output)..." -ForegroundColor Cyan
 $appTar = "$buildDir\app.tar.gz"
 if (Test-Path $appTar) { Remove-Item $appTar -Force }
 tar -czf $appTar `
@@ -49,7 +56,7 @@ tar -czf $appTar `
     .
 if ($LASTEXITCODE -ne 0) { throw "source packing failed" }
 
-Write-Host "[4/4] Uploading to ${SshUser}@${ServerIp} ..." -ForegroundColor Cyan
+Write-Host "[3/3] Uploading to ${SshUser}@${ServerIp} ..." -ForegroundColor Cyan
 ssh "${SshUser}@${ServerIp}" 'sudo mkdir -p /opt/kaoyan/incoming && sudo chown -R $USER /opt/kaoyan'
 if ($LASTEXITCODE -ne 0) { throw "ssh failed: check server state, port 22, password/key" }
 
