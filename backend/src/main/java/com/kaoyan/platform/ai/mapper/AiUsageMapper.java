@@ -8,7 +8,10 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface AiUsageMapper {
 
-    /** 确保 (user_id, usage_date) 计数行存在，初始 count=0 */
+    /**
+     * 确保 (user_id, usage_date) 计数行存在，初始 count=0。
+     * 注意 usage_date 存的是**本周周一**的日期（免费额度按自然周计），不是调用当天。
+     */
     int ensureRow(@Param("userId") Long userId, @Param("date") LocalDate date);
 
     /**

@@ -128,12 +128,13 @@ public class AiExplanationService {
                 streamText(fallback, emitter);
                 return;
             }
-            if (!quotaService.tryConsume(userId)) {
-                sendError(emitter, "今日 AI 讲解次数已用完");
+            AiQuotaService.Pool pool = quotaService.tryConsume(userId);
+            if (pool == null) {
+                sendError(emitter, "本周免费次数已用完，输入兑换码可继续使用");
                 return;
             }
             streamFromLlm(buildPrompt(record, question), fallback, record, question,
-                    answerHash, userId, emitter);
+                    answerHash, userId, pool, emitter);
         } catch (Exception e) {
             log.error("AI 讲解失败", e);
             sendError(emitter, "AI 讲解暂时不可用");
@@ -142,7 +143,7 @@ public class AiExplanationService {
 
     private void streamFromLlm(String prompt, String fallback, PracticeRecord record,
                                Question question, String answerHash, Long userId,
-                               SseEmitter emitter) {
+                               AiQuotaService.Pool pool, SseEmitter emitter) {
         StringBuilder answer = new StringBuilder();
         AtomicBoolean finished = new AtomicBoolean(false);
         AtomicBoolean refunded = new AtomicBoolean(false);
@@ -177,7 +178,7 @@ public class AiExplanationService {
                                 quotaService.addTokens(userId, estimateTokens(prompt, answer.toString()));
                                 finish(emitter);
                             } else {
-                                refundQuota(userId, refunded);
+                                refundQuota(userId, pool, refunded);
                                 streamText(fallback, emitter);
                             }
                         }
@@ -195,7 +196,7 @@ public class AiExplanationService {
                     }
                     log.warn("LLM 流式调用失败：{}", error.getMessage());
                     if (answer.length() == 0) {
-                        refundQuota(userId, refunded);
+                        refundQuota(userId, pool, refunded);
                         streamText(fallback, emitter);
                     } else {
                         send(emitter, "\n\n（AI 中断，先看参考解析）\n" + fallback);
@@ -210,7 +211,7 @@ public class AiExplanationService {
                         quotaService.addTokens(userId, estimateTokens(prompt, answer.toString()));
                         finish(emitter);
                     } else {
-                        refundQuota(userId, refunded);
+                        refundQuota(userId, pool, refunded);
                         streamText(fallback, emitter);
                     }
                 });
@@ -276,9 +277,9 @@ public class AiExplanationService {
         }
     }
 
-    private void refundQuota(Long userId, AtomicBoolean refunded) {
+    private void refundQuota(Long userId, AiQuotaService.Pool pool, AtomicBoolean refunded) {
         if (refunded.compareAndSet(false, true)) {
-            quotaService.refund(userId);
+            quotaService.refund(userId, pool);
         }
     }
 

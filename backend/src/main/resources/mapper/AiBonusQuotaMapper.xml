@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.kaoyan.platform.ai.mapper.AiBonusQuotaMapper">
+
+  <select id="selectRemaining" resultType="java.lang.Integer">
+    SELECT remaining FROM ai_bonus_quota WHERE user_id = #{userId}
+  </select>
+
+  <!-- 兑换码加次数：行不存在就插入，存在就累加 -->
+  <insert id="addTimes">
+    INSERT INTO ai_bonus_quota (user_id, remaining)
+    VALUES (#{userId}, #{times}) AS incoming
+    ON DUPLICATE KEY UPDATE
+      remaining = ai_bonus_quota.remaining + incoming.remaining
+  </insert>
+
+  <!-- 上限条件放进 WHERE：命中 1 行 = 扣减成功，0 行 = 已用完 -->
+  <update id="tryConsume">
+    UPDATE ai_bonus_quota
+    SET remaining = remaining - 1
+    WHERE user_id = #{userId} AND remaining &gt; 0
+  </update>
+
+  <update id="refund">
+    UPDATE ai_bonus_quota
+    SET remaining = remaining + 1
+    WHERE user_id = #{userId}
+  </update>
+</mapper>

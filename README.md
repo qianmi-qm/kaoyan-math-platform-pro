@@ -33,12 +33,13 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | 移动端 | 底部 5 Tab（题库/拍照/练习/复习/我的）+ 安全区适配；报告在账号菜单/账号页 |
 | 题库内容 | 31 道原创仿真题（10 单选 / 10 填空 / 10 大题），见 [`docs/CONTENT.md`](docs/CONTENT.md) |
 | v3 token | access 2h + refresh 7d，刷新轮换，登出/改密递增 token_version 撤销旧 token |
-| v3 AI 配额 | 每用户每日 20 次真实模型调用，Redis/MySQL 记录用量；缓存与降级不扣 |
+| v3 AI 配额 | 每用户**每周（周一重置）10 次**真实模型调用，Redis/MySQL 记录用量；缓存与降级不扣 |
+| v4 卡密 | 线下收款 → 后台 `/admin/codes` 生成卡密（默认 10 次/张）→ 用户输入兑换 → 次数入 `ai_bonus_quota`，不随周重置 |
 | Redis 报告缓存 | 命中 / 提交后失效 / Redis 宕机降级通过 |
 | AI 错题讲解 | SSE 首调 / 二次读库 / 无 key 降级通过 |
 | Docker Compose | 四容器 `up`（3307 / 8080 / 5173；Redis 内部） |
 
-红灯不是缺陷，是完成定义——当前 142 个测试（101 后端 + 38 前端 + 3 端到端）已全部转绿。
+红灯不是缺陷，是完成定义——当前 155 个测试（114 后端 + 38 前端 + 3 端到端）已全部转绿。
 
 ## 验证记录（2026-10-19）
 
@@ -103,6 +104,8 @@ docker compose up -d --build
 # 演示账号由部署者配置，不再是固定的 learner123
 # AI 讲解可选：在 .env 填 AI_API_KEY；不填则自动降级为参考解析
 # 拍照搜题需要另行配置 AI_VISION_API_KEY / AI_VISION_BASE_URL / AI_VISION_MODEL
+# 免费额度：AI_FREE_QUOTA_PER_WEEK（默认 10，每周一重置）；用完靠卡密兑换
+# 卡密：管理员登录 → /admin/codes 生成 → 用户付款后把码发给他 → 页面输入兑换
 # 本机 3306 已被占用时（常见）：
 #   MYSQL_PORT=3307 docker compose up -d --build
 # schema 变更后需要重建数据库卷（会清空数据）：
@@ -157,7 +160,7 @@ backend/
   src/main/resources/
     db/schema.sql        # 11 张表 DDL + 初始数据
     mapper/*.xml         # MyBatis SQL
-  src/test/java/         # 验收测试：101 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史）
+  src/test/java/         # 验收测试：114 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史 + v4 卡密）
 frontend/
   src/views/     # 六页面（登录/题库/练习/报告/复习/账号）+ 管理员用户页
   src/auth.js    # token 持久化 / 登录态 / mock 模式 / 多标签同步

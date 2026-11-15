@@ -3,6 +3,7 @@ package com.kaoyan.platform.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.config.AiProperties;
+import com.kaoyan.platform.ai.vo.AiQuotaVO;
 import com.kaoyan.platform.ai.vo.PhotoSearchResult;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
@@ -86,21 +87,24 @@ public class PhotoSearchService {
                     "当前搜题人数较多，请稍后再试");
         }
         try {
-            if (!quotaService.tryConsume(userId)) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "今日 AI 次数已用完");
+            AiQuotaService.Pool pool = quotaService.tryConsume(userId);
+            if (pool == null) {
+                throw new BusinessException(ErrorCode.QUOTA_EXHAUSTED,
+                        "本周免费次数已用完，输入兑换码可继续使用");
             }
             try {
                 JsonNode response = callVision(baseUrl, apiKey, model, mime, bytes);
                 int tokens = response.path("usage").path("total_tokens").asInt(0);
                 quotaService.addTokens(userId, tokens);
                 PhotoSearchResult result = parse(response, model);
-                result.setQuotaRemaining(quotaService.quota(userId).getRemaining());
+                AiQuotaVO quota = quotaService.quota(userId);
+                result.setQuotaRemaining(quota.getRemaining() + quota.getBonusRemaining());
                 return result;
             } catch (BusinessException e) {
-                quotaService.refund(userId);
+                quotaService.refund(userId, pool);
                 throw e;
             } catch (Exception e) {
-                quotaService.refund(userId);
+                quotaService.refund(userId, pool);
                 log.warn("拍照搜题失败：{}", e.getMessage());
                 throw new BusinessException(ErrorCode.SYSTEM_ERROR, "拍照搜题失败，请稍后重试");
             }

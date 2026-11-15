@@ -22,6 +22,7 @@ const router = createRouter({
     { path: '/account', component: () => import('../views/AccountView.vue') },
     { path: '/admin', component: () => import('../views/AdminUsersView.vue'), meta: { admin: true } },
     { path: '/admin/questions', component: () => import('../views/AdminQuestionsView.vue'), meta: { admin: true } },
+    { path: '/admin/codes', component: () => import('../views/AdminCodesView.vue'), meta: { admin: true } },
     { path: '/:pathMatch(.*)*', redirect: '/bank' },
   ],
 })

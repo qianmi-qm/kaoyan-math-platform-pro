@@ -28,7 +28,8 @@ const mobileNavs = [
 
 const adminNavs = [
   { to: '/admin', label: '用户管理', icon: '◫' },
-  { to: '/admin/questions', label: '题库编辑', icon: '✎' }
+  { to: '/admin/questions', label: '题库编辑', icon: '✎' },
+  { to: '/admin/codes', label: '卡密管理', icon: '⌘' }
 ]
 
 const isAuthPage = computed(() => route.meta.public === true)

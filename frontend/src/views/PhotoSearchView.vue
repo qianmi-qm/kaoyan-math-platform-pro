@@ -1,7 +1,11 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import api from '../api'
 import { renderMath } from '../utils/math'
+
+// 收款方式：这是你唯一需要手改的地方。换成自己的微信号/支付宝账号，
+// 或者把文案改成"扫描页面下方收款码"并贴一张收款码图片。
+const PAY_CONTACT = '微信 / 支付宝请联系管理员'
 
 const cameraInput = ref(null)
 const galleryInput = ref(null)
@@ -16,12 +20,40 @@ const favoriteLoading = ref(false)
 const saving = ref(false)
 const similar = ref([])
 const similarLoading = ref(false)
+const showRedeem = ref(false)
+const redeemInput = ref('')
+const redeeming = ref(false)
+const redeemTip = ref('')
+const redeemError = ref('')
+
+const quotaEmpty = computed(() => {
+  if (!quota.value) return false
+  return (quota.value.remaining || 0) + (quota.value.bonusRemaining || 0) <= 0
+})
 
 async function loadQuota() {
   try {
     quota.value = await api.aiQuota()
   } catch {
     quota.value = null
+  }
+}
+
+async function submitRedeem() {
+  const code = redeemInput.value.trim()
+  if (!code || redeeming.value) return
+  redeemError.value = ''
+  redeemTip.value = ''
+  redeeming.value = true
+  try {
+    quota.value = await api.aiRedeem(code)
+    redeemInput.value = ''
+    showRedeem.value = false
+    redeemTip.value = '兑换成功，次数已到账'
+  } catch (e) {
+    redeemError.value = e.message || '兑换失败'
+  } finally {
+    redeeming.value = false
   }
 }
 
@@ -85,6 +117,10 @@ async function search() {
     await loadQuota()
   } catch (e) {
     error.value = e.message || '搜题失败'
+    // 4291 = 额度用完：直接把兑换入口摆出来，别让用户自己找
+    if (e.code === 4291) {
+      showRedeem.value = true
+    }
   } finally {
     loading.value = false
   }
@@ -168,12 +204,33 @@ onBeforeUnmount(() => {
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <div v-if="quota" class="chip bg-white text-slate-500 ring-1 ring-slate-200">
-          <span class="mr-1 h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-          今日 AI 剩余 {{ quota.remaining }} 次
+          <span class="mr-1 h-1.5 w-1.5 rounded-full" :class="quotaEmpty ? 'bg-rose-500' : 'bg-emerald-500'"></span>
+          本周免费 {{ quota.remaining }} 次<template v-if="quota.bonusRemaining > 0"> · 已购 {{ quota.bonusRemaining }} 次</template>
         </div>
+        <button v-if="quota" class="btn-secondary" @click="showRedeem = !showRedeem">兑换码</button>
         <RouterLink to="/photo/history" class="btn-secondary">搜题历史</RouterLink>
       </div>
     </header>
+
+    <section v-if="showRedeem" class="app-card space-y-3 p-5">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900">用兑换码增加次数</h2>
+          <p class="mt-1 text-xs leading-5 text-slate-500">
+            每周免费 {{ quota?.limit ?? 10 }} 次，周一重置。1 元换 10 次：{{ PAY_CONTACT }} 转账 1 元并备注登录账号，拿到兑换码后填在下面。
+          </p>
+        </div>
+        <button class="shrink-0 text-xs text-slate-400 hover:text-slate-600" @click="showRedeem = false">收起</button>
+      </div>
+      <div class="flex flex-col gap-2 sm:flex-row">
+        <input v-model="redeemInput" class="input-field flex-1" placeholder="兑换码，例如 ABCD-EFGH-JKLM" @keyup.enter="submitRedeem" />
+        <button class="btn-primary" :disabled="redeeming || !redeemInput.trim()" @click="submitRedeem">
+          {{ redeeming ? '兑换中…' : '兑换' }}
+        </button>
+      </div>
+      <p v-if="redeemError" class="text-xs text-rose-600">{{ redeemError }}</p>
+      <p v-if="redeemTip" class="text-xs text-emerald-600">{{ redeemTip }}</p>
+    </section>
 
     <div class="flex items-center gap-2 text-[11px] text-slate-400 sm:gap-3">
       <span class="flex items-center gap-1.5"><b class="grid h-5 w-5 place-items-center rounded-full bg-indigo-600 text-[10px] text-white">1</b>拍照</span>

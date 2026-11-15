@@ -69,7 +69,8 @@ app:
     model: ${AI_MODEL:deepseek-chat}
     timeout-seconds: 60
     max-context-chars: 4000
-    daily-quota: ${AI_DAILY_QUOTA:20}
+    # 每周免费 AI 次数（自然周，周一重置）；用完后靠卡密兑换的付费次数继续
+    free-quota-per-week: ${AI_FREE_QUOTA_PER_WEEK:10}
     vision-enabled: ${AI_VISION_ENABLED:true}
     vision-base-url: ${AI_VISION_BASE_URL:https://api.openai.com/v1}
     vision-api-key: ${AI_VISION_API_KEY:}

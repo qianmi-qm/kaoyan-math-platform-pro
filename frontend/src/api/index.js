@@ -93,7 +93,11 @@ http.interceptors.response.use(
   (resp) => {
     const body = resp.data
     if (body.code !== 0) {
-      return Promise.reject(new Error(body.message || `错误码 ${body.code}`))
+      // 把业务码挂在 Error 上：页面需要按码分支（例如 4291 额度用完 → 弹兑换）
+      // 而不是去 match 中文 message —— 文案一改页面就失效。
+      const err = new Error(body.message || `错误码 ${body.code}`)
+      err.code = body.code
+      return Promise.reject(err)
     }
     return body.data
   },
@@ -199,6 +203,7 @@ export default {  // v3 认证
   updateEmail: (payload) => http.post('/auth/email', payload),
   resendVerification: () => http.post('/auth/email/resend'),
   aiQuota: () => http.get('/ai/quota'),
+  aiRedeem: (code) => http.post('/ai/redeem', { code }),
   photoSearch: (file) => {
     // 用 FormData 而不是 base64 JSON：图片体积大，base64 会膨胀约 1/3 且占内存，
     // 同时让后端可以直接按 multipart 流式落盘。
@@ -215,6 +220,8 @@ export default {  // v3 认证
   photoSimilar: (id, limit = 4) => http.get(`/ai/photo-history/${id}/similar`, { params: { limit } }),
   adminUsers: (params) => http.get('/admin/users', { params }),
   updateUserRole: (id, role) => http.patch(`/admin/users/${id}/role`, { role }),
+  adminGenerateCodes: (payload) => http.post('/admin/redemption-codes', payload),
+  adminListCodes: (params) => http.get('/admin/redemption-codes', { params }),
   questionDetail: (id) => http.get(`/questions/${id}`),
   createQuestion: (payload) => http.post('/questions', payload),
   updateQuestion: (id, payload) => http.put(`/questions/${id}`, payload),

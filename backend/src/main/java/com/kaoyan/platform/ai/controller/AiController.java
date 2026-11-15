@@ -2,10 +2,12 @@ package com.kaoyan.platform.ai.controller;
 
 import com.kaoyan.platform.ai.dto.PhotoFavoriteRequest;
 import com.kaoyan.platform.ai.dto.PhotoSearchSaveRequest;
+import com.kaoyan.platform.ai.dto.RedeemCodeRequest;
 import com.kaoyan.platform.ai.service.AiExplanationService;
 import com.kaoyan.platform.ai.service.AiQuotaService;
 import com.kaoyan.platform.ai.service.PhotoHistoryService;
 import com.kaoyan.platform.ai.service.PhotoSearchService;
+import com.kaoyan.platform.ai.service.RedemptionCodeService;
 import com.kaoyan.platform.ai.vo.AiQuotaVO;
 import com.kaoyan.platform.ai.vo.PhotoSearchRecordVO;
 import com.kaoyan.platform.ai.vo.PhotoSearchResult;
@@ -38,17 +40,20 @@ public class AiController {
     private final AiQuotaService quotaService;
     private final PhotoSearchService photoSearchService;
     private final PhotoHistoryService photoHistoryService;
+    private final RedemptionCodeService redemptionCodeService;
     private final CurrentUser currentUser;
 
     public AiController(AiExplanationService aiExplanationService,
                         AiQuotaService quotaService,
                         PhotoSearchService photoSearchService,
                         PhotoHistoryService photoHistoryService,
+                        RedemptionCodeService redemptionCodeService,
                         CurrentUser currentUser) {
         this.aiExplanationService = aiExplanationService;
         this.quotaService = quotaService;
         this.photoSearchService = photoSearchService;
         this.photoHistoryService = photoHistoryService;
+        this.redemptionCodeService = redemptionCodeService;
         this.currentUser = currentUser;
     }
 
@@ -60,10 +65,16 @@ public class AiController {
         return emitter;
     }
 
-    @Operation(summary = "当前用户今日 AI 配额")
+    @Operation(summary = "当前用户本周 AI 配额（免费 + 卡密兑换）")
     @GetMapping("/quota")
     public Result<AiQuotaVO> quota() {
         return Result.ok(quotaService.quota(currentUser.getUserId()));
+    }
+
+    @Operation(summary = "兑换卡密：成功后返回最新配额")
+    @PostMapping("/redeem")
+    public Result<AiQuotaVO> redeem(@RequestBody RedeemCodeRequest request) {
+        return Result.ok(redemptionCodeService.redeem(currentUser.getUserId(), request.getCode()));
     }
 
     @Operation(summary = "拍照搜题：识别图片并返回答案/步骤")
