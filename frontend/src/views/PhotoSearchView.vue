@@ -3,10 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import api from '../api'
 import { renderMath } from '../utils/math'
 
-// 收款方式：这是你唯一需要手改的地方。换成自己的微信号/支付宝账号，
-// 或者把文案改成"扫描页面下方收款码"并贴一张收款码图片。
-const PAY_CONTACT = '微信 / 支付宝请联系管理员'
-
 const cameraInput = ref(null)
 const galleryInput = ref(null)
 const sourceFile = ref(null)
@@ -217,7 +213,7 @@ onBeforeUnmount(() => {
         <div>
           <h2 class="text-sm font-semibold text-slate-900">用兑换码增加次数</h2>
           <p class="mt-1 text-xs leading-5 text-slate-500">
-            每周免费 {{ quota?.limit ?? 10 }} 次，周一重置。1 元换 10 次：{{ PAY_CONTACT }} 转账 1 元并备注登录账号，拿到兑换码后填在下面。
+            每周免费 {{ quota?.limit ?? 10 }} 次，周一重置。兑换码可联系管理员获取，拿到后填在下面。
           </p>
         </div>
         <button class="shrink-0 text-xs text-slate-400 hover:text-slate-600" @click="showRedeem = false">收起</button>
