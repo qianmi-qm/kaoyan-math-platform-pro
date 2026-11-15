@@ -1,0 +1,151 @@
+# 生产编排（2C2G 单机）
+# 与开发用 docker-compose.yml 的区别：
+#   1. 不在服务器构建，直接用本地构建好的镜像（kaoyan-backend / kaoyan-frontend）
+#   2. 只对公网暴露 80，MySQL/Redis/backend 一律不映射到宿主机
+#   3. 每个容器限制内存 + 限制日志大小，防止 2G 机器被吃满
+#
+# 启动：docker compose -f docker-compose.prod.yml --env-file deploy/.env.prod up -d
+name: kaoyan-prod
+
+# 所有服务共用：单文件最多 10MB、最多 2 个，避免日志把 50G 磁盘写满
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "2"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: kaoyan-mysql
+    restart: unless-stopped
+    logging: *default-logging
+    # 缓存池 256M + 连接/临时表等，整体不超过 720M
+    mem_limit: 720m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD 未设置}
+      MYSQL_DATABASE: kaoyan
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 2G 机器的 MySQL 参数，见 deploy/mysql/my.cnf
+      - ./deploy/mysql/my.cnf:/etc/mysql/conf.d/zz-kaoyan.cnf:ro
+      # 仅首次建库时执行：schema 先于 seed
+      - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./backend/src/main/resources/db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: kaoyan-redis
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 96m
+    # noeviction：宁可写入失败也不静默丢 key（限流计数、全站 AI 计数都在这里）
+    command: redis-server --appendonly yes --maxmemory 80mb --maxmemory-policy noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    image: kaoyan-backend:${APP_VERSION:-latest}
+    container_name: kaoyan-backend
+    restart: unless-stopped
+    logging: *default-logging
+    # 堆 384M + 元空间 192M + 线程栈/直接内存，峰值约 750M
+    mem_limit: 800m
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      # 堆必须显式限制：JVM 默认取物理内存的 1/4，会和 MySQL 抢内存
+      JAVA_TOOL_OPTIONS: >-
+        -Duser.timezone=Asia/Shanghai
+        -Xms256m -Xmx384m -XX:MaxMetaspaceSize=192m
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kaoyan?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_VISION_ENABLED: ${AI_VISION_ENABLED:-true}
+      AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-https://api.openai.com/v1}
+      AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-gpt-4o-mini}
+      AI_VISION_TIMEOUT_SECONDS: ${AI_VISION_TIMEOUT_SECONDS:-90}
+      AI_VISION_MAX_IMAGE_MB: ${AI_VISION_MAX_IMAGE_MB:-8}
+      AI_FREE_QUOTA_PER_WEEK: ${AI_FREE_QUOTA_PER_WEEK:-10}
+      AI_GLOBAL_DAILY_LIMIT: ${AI_GLOBAL_DAILY_LIMIT:-500}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET 未设置}
+      JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-2}
+      JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-7}
+      DEMO_USER_ENABLED: "false"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_REQUIRED: ${ADMIN_REQUIRED:-true}
+      ADMIN_PASSWORD_FORCE: ${ADMIN_PASSWORD_FORCE:-false}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@kaoyan.local}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost}
+      MAIL_LOG_LINKS: ${MAIL_LOG_LINKS:-false}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
+
+  frontend:
+    image: kaoyan-frontend:${APP_VERSION:-latest}
+    container_name: kaoyan-frontend
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 64m
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  mysql-backup:
+    image: mysql:8.0
+    container_name: kaoyan-mysql-backup
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 64m
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+
+volumes:
+  mysql-data:
+  redis-data:

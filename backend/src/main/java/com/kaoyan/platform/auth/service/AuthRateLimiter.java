@@ -27,7 +27,9 @@ public class AuthRateLimiter {
     static final int LOGIN_MAX_FAILURES = 5;
     static final Duration LOGIN_WINDOW = Duration.ofMinutes(5);
     static final int LOGIN_IP_MAX_FAILURES = 30;
-    static final int REGISTER_MAX = 10;
+    // 校园网/宿舍 NAT 下几十个学生共用一个出口 IP，10 次/小时会误伤第 11 个注册的人；
+    // 真实滥用由"每用户邮件 5 封/小时"兜住，这里放宽到 50。
+    static final int REGISTER_MAX = 50;
     static final Duration REGISTER_WINDOW = Duration.ofHours(1);
     static final int FORGOT_MAX = 3;
     static final Duration FORGOT_WINDOW = Duration.ofMinutes(15);

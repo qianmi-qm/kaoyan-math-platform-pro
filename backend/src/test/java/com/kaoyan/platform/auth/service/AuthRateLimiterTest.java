@@ -44,9 +44,9 @@ class AuthRateLimiterTest {
     }
 
     @Test
-    @DisplayName("注册：同一 IP 每小时最多 10 次")
+    @DisplayName("注册：同一 IP 每小时最多 50 次（容纳校园网共用出口）")
     void registerLocksPerIp() {
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < AuthRateLimiter.REGISTER_MAX; i++) {
             limiter.onRegister("10.0.0.1");
         }
         BusinessException e = assertThrows(BusinessException.class,
