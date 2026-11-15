@@ -34,6 +34,7 @@ services:
       - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
       - ./backend/src/main/resources/db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
       - ./backend/src/main/resources/db/seed-extra.sql:/docker-entrypoint-initdb.d/seed-extra.sql:ro
+      - ./backend/src/main/resources/db/seed-extra2.sql:/docker-entrypoint-initdb.d/seed-extra2.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
