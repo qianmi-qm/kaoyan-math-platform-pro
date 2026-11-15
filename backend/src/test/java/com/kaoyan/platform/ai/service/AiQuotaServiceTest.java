@@ -2,6 +2,7 @@ package com.kaoyan.platform.ai.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -9,7 +10,10 @@ import static org.mockito.Mockito.when;
 import com.kaoyan.platform.ai.entity.AiUsage;
 import com.kaoyan.platform.ai.mapper.AiBonusQuotaMapper;
 import com.kaoyan.platform.ai.mapper.AiUsageMapper;
+import com.kaoyan.platform.common.exception.BusinessException;
+import com.kaoyan.platform.common.result.ErrorCode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -19,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 @ExtendWith(MockitoExtension.class)
 class AiQuotaServiceTest {
@@ -29,15 +35,25 @@ class AiQuotaServiceTest {
     @Mock
     private AiBonusQuotaMapper bonusMapper;
 
+    @Mock
+    private StringRedisTemplate redis;
+
+    @Mock
+    private ValueOperations<String, String> valueOps;
+
     private AiQuotaService service;
 
     /** 2026-10-19 是周一，即本周周一本身：免费额度就记在这一天 */
     private final LocalDate weekStart = LocalDate.of(2026, 10, 19);
 
+    private final String globalKey = "ai:global:2026-10-19";
+
+    private final Clock clock = Clock.fixed(Instant.parse("2026-10-19T12:00:00Z"), ZoneOffset.UTC);
+
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(Instant.parse("2026-10-19T12:00:00Z"), ZoneOffset.UTC);
-        service = new AiQuotaService(usageMapper, bonusMapper, clock, 10);
+        // 单测默认关掉全站日上限（0），避免每个用例都要 mock Redis
+        service = new AiQuotaService(usageMapper, bonusMapper, redis, clock, 10, 0);
     }
 
     @Test
@@ -110,11 +126,38 @@ class AiQuotaServiceTest {
     @Test
     @DisplayName("周免费额度配成 0：直接走付费池，不建免费计数行")
     void zeroFreeQuotaSkipsUsageTable() {
-        Clock clock = Clock.fixed(Instant.parse("2026-10-19T12:00:00Z"), ZoneOffset.UTC);
-        AiQuotaService noFree = new AiQuotaService(usageMapper, bonusMapper, clock, 0);
+        AiQuotaService noFree = new AiQuotaService(usageMapper, bonusMapper, redis, clock, 0, 0);
         when(bonusMapper.tryConsume(1L)).thenReturn(1);
 
         assertEquals(AiQuotaService.Pool.BONUS, noFree.tryConsume(1L));
         verify(usageMapper, never()).ensureRow(1L, weekStart);
+    }
+
+    @Test
+    @DisplayName("全站日上限已满：直接拒绝，不扣任何用户额度")
+    void globalBudgetRejectsWhenReached() {
+        AiQuotaService capped = new AiQuotaService(usageMapper, bonusMapper, redis, clock, 10, 5);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(globalKey)).thenReturn("5");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> capped.tryConsume(1L));
+
+        assertEquals(ErrorCode.GLOBAL_QUOTA_EXHAUSTED, ex.getErrorCode());
+        verify(usageMapper, never()).tryConsume(1L, weekStart, 10);
+        verify(bonusMapper, never()).tryConsume(1L);
+    }
+
+    @Test
+    @DisplayName("全站计数：成功扣一次后自增，首次写入设置过期")
+    void globalBudgetCountsSuccess() {
+        AiQuotaService capped = new AiQuotaService(usageMapper, bonusMapper, redis, clock, 10, 100);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(globalKey)).thenReturn("0");
+        when(valueOps.increment(globalKey)).thenReturn(1L);
+        when(usageMapper.tryConsume(1L, weekStart, 10)).thenReturn(1);
+
+        assertEquals(AiQuotaService.Pool.FREE, capped.tryConsume(1L));
+        verify(valueOps).increment(globalKey);
+        verify(redis).expire(globalKey, Duration.ofDays(2));
     }
 }

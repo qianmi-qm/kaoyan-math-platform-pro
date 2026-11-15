@@ -72,6 +72,7 @@ services:
       AI_VISION_TIMEOUT_SECONDS: ${AI_VISION_TIMEOUT_SECONDS:-30}
       AI_VISION_MAX_IMAGE_MB: ${AI_VISION_MAX_IMAGE_MB:-8}
       AI_FREE_QUOTA_PER_WEEK: ${AI_FREE_QUOTA_PER_WEEK:-10}
+      AI_GLOBAL_DAILY_LIMIT: ${AI_GLOBAL_DAILY_LIMIT:-300}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (at least 32 random bytes)}
       JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-2}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-7}
@@ -118,6 +119,21 @@ services:
       # 上线后由宿主机 Nginx 反代，应在 .env 里设 FRONTEND_BIND=127.0.0.1，
       # 避免 5173 直接暴露公网绕过 HTTPS 和限流。
       - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:-5173}:80"
+
+  mysql-backup:
+    image: mysql:8.0
+    container_name: kaoyan-mysql-backup
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD:-root}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
 
 volumes:
   mysql-data:

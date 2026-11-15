@@ -15,7 +15,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | `MasteryCalculatorTest`（10 个用例） | 全绿 |
 | `EbbinghausSchedulerTest`（阶段推进） | 全绿 |
 | `SpacedRepetitionSchedulerTest`（DSR 公式与毕业阈值） | 全绿 |
-| `mvn test` | 114/114 通过 |
+| `mvn test` | 116/116 通过 |
 | `npm test`（Vitest） | 40/40 通过 |
 | `npm run test:e2e`（Playwright） | 3/3 通过 |
 | v1 业务链路（L1～L6） | 通过（v1 历史记录已清理） |
@@ -39,7 +39,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | AI 错题讲解 | SSE 首调 / 二次读库 / 无 key 降级通过 |
 | Docker Compose | 四容器 `up`（3307 / 8080 / 5173；Redis 内部） |
 
-红灯不是缺陷，是完成定义——当前 157 个测试（114 后端 + 40 前端 + 3 端到端）已全部转绿。
+红灯不是缺陷，是完成定义——当前 159 个测试（116 后端 + 40 前端 + 3 端到端）已全部转绿。
 
 ## 验证记录（2026-10-19）
 
@@ -47,7 +47,7 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 
 | 项 | 结果 |
 |----|------|
-| 单元测试 | 114/114 通过（后端） |
+| 单元测试 | 116/116 通过（后端） |
 | v3 认证 | 无 token 401；learner + 本地配置密码登录 200；错密码 401 |
 | v3 权限 | bob（USER）创建/导入题目 403；learner（ADMIN）可管理；详情接口仅 ADMIN |
 | v3 限流 | 同一账号+IP 5 次密码错误后第 6 次 429；跨账号同 IP 30 次也 429 |
@@ -105,6 +105,7 @@ docker compose up -d --build
 # AI 讲解可选：在 .env 填 AI_API_KEY；不填则自动降级为参考解析
 # 拍照搜题需要另行配置 AI_VISION_API_KEY / AI_VISION_BASE_URL / AI_VISION_MODEL
 # 免费额度：AI_FREE_QUOTA_PER_WEEK（默认 10，每周一重置）；用完靠卡密兑换
+# 全站兜底：AI_GLOBAL_DAILY_LIMIT（默认 300 次/天，所有用户合计）
 # 卡密：管理员登录 → /admin/codes 生成 → 用户付款后把码发给他 → 页面输入兑换
 # 本机 3306 已被占用时（常见）：
 #   MYSQL_PORT=3307 docker compose up -d --build
@@ -136,7 +137,7 @@ docker compose up -d --build
 ```bash
 cd backend
 mvn compile        # 编译
-mvn test           # 114 个验收测试全绿
+mvn test           # 116 个验收测试全绿
 
 cd ../frontend
 npm install        # 首次安装（Docker 构建走 npm ci，锁文件已同步）
@@ -160,7 +161,7 @@ backend/
   src/main/resources/
     db/schema.sql        # 11 张表 DDL + 初始数据
     mapper/*.xml         # MyBatis SQL
-  src/test/java/         # 验收测试：114 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史 + v4 卡密）
+  src/test/java/         # 验收测试：116 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史 + v4 卡密）
 frontend/
   src/views/     # 六页面（登录/题库/练习/报告/复习/账号）+ 管理员用户页
   src/auth.js    # token 持久化 / 登录态 / mock 模式 / 多标签同步

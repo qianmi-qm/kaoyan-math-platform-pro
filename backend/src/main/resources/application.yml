@@ -71,6 +71,8 @@ app:
     max-context-chars: 4000
     # 每周免费 AI 次数（自然周，周一重置）；用完后靠卡密兑换的付费次数继续
     free-quota-per-week: ${AI_FREE_QUOTA_PER_WEEK:10}
+    # 全站每日 AI 调用上限（所有用户合计），防止脚本刷爆 API 账单；0 表示不限制
+    global-daily-limit: ${AI_GLOBAL_DAILY_LIMIT:300}
     vision-enabled: ${AI_VISION_ENABLED:true}
     vision-base-url: ${AI_VISION_BASE_URL:https://api.openai.com/v1}
     vision-api-key: ${AI_VISION_API_KEY:}
