@@ -48,7 +48,7 @@ async function submitRedeem() {
   try {
     quota.value = await api.aiRedeem(code)
     redeemInput.value = ''
-    showRedeem.value = false
+    // 面板保持打开：成功提示就渲染在面板里，关掉就永远看不到了
     redeemTip.value = '兑换成功，次数已到账'
   } catch (e) {
     redeemError.value = e.message || '兑换失败'

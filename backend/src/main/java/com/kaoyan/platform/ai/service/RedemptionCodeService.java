@@ -98,7 +98,7 @@ public class RedemptionCodeService {
         if (codeMapper.markRedeemed(code, userId, LocalDateTime.now(clock)) == 0) {
             throw new BusinessException(ErrorCode.CONFLICT, "这张兑换码已经被使用过了");
         }
-        bonusMapper.addTimes(userId, found.getTimes() == null ? 0 : found.getTimes());
+        bonusMapper.addTimes(userId, found.getTimes());
         return quotaService.quota(userId);
     }
 

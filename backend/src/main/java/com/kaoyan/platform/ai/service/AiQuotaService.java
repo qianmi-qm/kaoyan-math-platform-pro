@@ -81,10 +81,6 @@ public class AiQuotaService {
         }
     }
 
-    public int getWeeklyQuota() {
-        return weeklyQuota;
-    }
-
     private LocalDate weekStart() {
         return LocalDate.now(clock).with(DayOfWeek.MONDAY);
     }

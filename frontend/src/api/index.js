@@ -182,7 +182,11 @@ http.interceptors.response.use(
     }
     const message = body?.message
       || (error.code === 'ECONNABORTED' ? '请求超时，请稍后重试' : '网络异常，请稍后重试')
-    return Promise.reject(new Error(message))
+    // HTTP 4xx/5xx 也会带 Result 体：业务码同样要挂在 Error 上，
+    // 否则 429（额度用完 4291）这类走 HTTP 错误分支的响应，页面拿不到 code。
+    const err = new Error(message)
+    err.code = body?.code
+    return Promise.reject(err)
   },
 )
 

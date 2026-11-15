@@ -3,7 +3,6 @@ package com.kaoyan.platform.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.config.AiProperties;
-import com.kaoyan.platform.ai.vo.AiQuotaVO;
 import com.kaoyan.platform.ai.vo.PhotoSearchResult;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
@@ -96,10 +95,7 @@ public class PhotoSearchService {
                 JsonNode response = callVision(baseUrl, apiKey, model, mime, bytes);
                 int tokens = response.path("usage").path("total_tokens").asInt(0);
                 quotaService.addTokens(userId, tokens);
-                PhotoSearchResult result = parse(response, model);
-                AiQuotaVO quota = quotaService.quota(userId);
-                result.setQuotaRemaining(quota.getRemaining() + quota.getBonusRemaining());
-                return result;
+                return parse(response, model);
             } catch (BusinessException e) {
                 quotaService.refund(userId, pool);
                 throw e;
@@ -229,7 +225,8 @@ public class PhotoSearchService {
         }
     }
 
-    private List<String> strings(JsonNode node, int max) {        List<String> result = new ArrayList<>();
+    private List<String> strings(JsonNode node, int max) {
+        List<String> result = new ArrayList<>();
         if (node != null && node.isArray()) {
             for (JsonNode item : node) {
                 if (result.size() >= max) break;

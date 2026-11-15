@@ -85,7 +85,8 @@ public class AiController {
 
     @Operation(summary = "拍照搜题历史")
     @GetMapping("/photo-history")
-    public Result<PageVO<PhotoSearchRecordVO>> photoHistory(            @RequestParam(required = false) Boolean favorite,
+    public Result<PageVO<PhotoSearchRecordVO>> photoHistory(
+            @RequestParam(required = false) Boolean favorite,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         return Result.ok(photoHistoryService.list(currentUser.getUserId(), favorite, page, size));

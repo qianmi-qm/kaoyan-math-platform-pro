@@ -21,7 +21,6 @@ public class PhotoSearchResult {
     private double confidence;
     private List<String> warnings;
     private String model;
-    private int quotaRemaining;
     private Long recordId;
     private boolean favorite;
 }
