@@ -6,6 +6,7 @@ import com.kaoyan.platform.ai.config.AiProperties;
 import com.kaoyan.platform.ai.entity.AiExplanation;
 import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.ai.support.AnswerFingerprint;
+import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.support.CurrentUser;
 import com.kaoyan.platform.practice.entity.PracticeRecord;
 import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
@@ -135,6 +136,10 @@ public class AiExplanationService {
             }
             streamFromLlm(buildPrompt(record, question), fallback, record, question,
                     answerHash, userId, pool, emitter);
+        } catch (BusinessException e) {
+            // 全站额度耗尽等业务异常必须原样告知前端，不能被兜底文案覆盖成"暂时不可用"
+            log.warn("AI 讲解被业务规则拦截: code={}, message={}", e.getErrorCode().getCode(), e.getMessage());
+            sendError(emitter, e.getMessage());
         } catch (Exception e) {
             log.error("AI 讲解失败", e);
             sendError(emitter, "AI 讲解暂时不可用");

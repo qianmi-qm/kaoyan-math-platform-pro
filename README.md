@@ -1,8 +1,8 @@
 # 考研高等数学学习平台（v3）
 
-Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每日配额、修改密码、邮箱验证与找回密码**；后端 114 个单测 + 前端 40 个单测 + 3 条端到端用例全绿，Docker Compose 四容器（MySQL / Redis / 后端 / 前端）实际启动验证通过。
+Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每周免费配额与卡密付费池、修改密码、邮箱验证与找回密码**；后端 116 个单测 + 前端 40 个单测 + 3 条端到端用例全绿，Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份）实际启动验证通过，并已部署到 2C2G 云服务器。
 
-> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。零基础按 [`LEARNING_V4.md`](docs/LEARNING_V4.md) 的 21 天顺序学（v4 卡密版本配套）。
+> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。零基础按 [`LEARNING_V4.md`](docs/LEARNING_V4.md) 的 21 天顺序学（v4 卡密版本配套）；面向面试的完整速通手册见 [`LEARNING_MANUAL_V5.md`](docs/LEARNING_MANUAL_V5.md)（7 天 / 10 天两条路线，含部署复盘与 24 道高频问答）。
 
 配套设计文档：《v1 方案与分层学习路线图》（本地 `kaoyan-math-v1-plan`，未随仓库发布）
 
@@ -31,13 +31,13 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | v3 同类题 | 按知识点匹配题库，一键进入指定题练习 |
 | v3 学习分析 | 日报拆开始/提交/判分；整体掌握度按题量加权；近 7/30/90 天分题型、难度、复习执行和行动建议 |
 | 移动端 | 底部 5 Tab（题库/拍照/练习/复习/我的）+ 安全区适配；报告在账号菜单/账号页 |
-| 题库内容 | 31 道原创仿真题（10 单选 / 10 填空 / 10 大题），见 [`docs/CONTENT.md`](docs/CONTENT.md) |
+| 题库内容 | 68 道原创题（23 单选 / 23 填空 / 22 大题），含 18 道基础题 + 20 道进阶题 + 30 道仿真/复杂/压轴题，见 [`docs/CONTENT.md`](docs/CONTENT.md) |
 | v3 token | access 2h + refresh 7d，刷新轮换，登出/改密递增 token_version 撤销旧 token |
 | v3 AI 配额 | 每用户**每周（周一重置）10 次**真实模型调用，Redis/MySQL 记录用量；缓存与降级不扣 |
 | v4 卡密 | 线下收款 → 后台 `/admin/codes` 生成卡密（默认 10 次/张）→ 用户输入兑换 → 次数入 `ai_bonus_quota`，不随周重置 |
 | Redis 报告缓存 | 命中 / 提交后失效 / Redis 宕机降级通过 |
 | AI 错题讲解 | SSE 首调 / 二次读库 / 无 key 降级通过 |
-| Docker Compose | 四容器 `up`（3307 / 8080 / 5173；Redis 内部） |
+| Docker Compose | 五容器 `up`（MySQL 3306 / 后端 8080 / 前端 5173；Redis 与备份容器仅内网） |
 
 红灯不是缺陷，是完成定义——当前 159 个测试（116 后端 + 40 前端 + 3 端到端）已全部转绿。
 
@@ -159,7 +159,7 @@ backend/
     review/      # 复习模块 + SpacedRepetitionScheduler（DSR 调度）与 EbbinghausScheduler（阶段展示）（L5）
     ai/          # v2：错题 AI 讲解（SSE + 落库 + 降级）
   src/main/resources/
-    db/schema.sql        # 11 张表 DDL + 初始数据
+    db/schema.sql        # 11 张表 DDL + 初始数据（启动迁移再补 ai_bonus_quota / redemption_code，实际 13 张）
     mapper/*.xml         # MyBatis SQL
   src/test/java/         # 验收测试：116 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史 + v4 卡密）
 frontend/
@@ -172,7 +172,7 @@ frontend/
 docs/DECISION_LOG.md     # 决策日志（架构决策 + 联调踩坑）
 docs/AI_EVAL.md          # AI 拍照搜题评测方法与基线
 docs/V3.md               # v3：认证 / 多用户 / JWT 设计与验收
-docker-compose.yml       # mysql + redis + backend + frontend 一键启动
+docker-compose.yml       # mysql + redis + backend + frontend + mysql-backup 一键启动
 ```
 
 ## 常用面试问题索引（先自测再看提示）
