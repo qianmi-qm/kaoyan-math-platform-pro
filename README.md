@@ -2,7 +2,7 @@
 
 Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每日配额、修改密码、邮箱验证与找回密码**；后端 114 个单测 + 前端 40 个单测 + 3 条端到端用例全绿，Docker Compose 四容器（MySQL / Redis / 后端 / 前端）实际启动验证通过。
 
-> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。
+> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。零基础按 [`LEARNING_V4.md`](docs/LEARNING_V4.md) 的 21 天顺序学（v4 卡密版本配套）。
 
 配套设计文档：《v1 方案与分层学习路线图》（本地 `kaoyan-math-v1-plan`，未随仓库发布）
 

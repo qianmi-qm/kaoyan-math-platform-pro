@@ -205,6 +205,7 @@ flowchart LR
 
 | 文档 | 什么时候看 |
 |---|---|
+| [`LEARNING_V4.md`](LEARNING_V4.md) | 零基础起步，先看这份（v4 卡密版本配套） |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 第一天，建立地图 |
 | [`CODE_TOUR.md`](CODE_TOUR.md) | 第 1～3 周，读四条链路 |
 | [`LEARNING_GUIDE.md`](LEARNING_GUIDE.md) | 启动/排错/按请求读 |
