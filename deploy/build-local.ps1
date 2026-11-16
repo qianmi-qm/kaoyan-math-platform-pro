@@ -53,6 +53,8 @@ tar -czf $appTar `
     --exclude=backups `
     --exclude=playwright-report `
     --exclude=test-results `
+    --exclude=deploy/.env.prod `
+    --exclude=.env `
     .
 if ($LASTEXITCODE -ne 0) { throw "source packing failed" }
 
