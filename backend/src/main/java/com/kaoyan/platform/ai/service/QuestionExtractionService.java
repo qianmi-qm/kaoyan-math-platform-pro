@@ -8,6 +8,7 @@ import com.kaoyan.platform.ai.vo.QuestionExtractResult;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -16,19 +17,21 @@ import java.util.Map;
 import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 /**
- * 我的题库拍照识别：图片校验 → 扣 1 次配额 → GLM-4V-Flash 转写 → 结构化题目。
+ * 我的题库拍照识别：图片校验 → 每日次数校验 → GLM-4V-Flash 转写 → 结构化题目。
  *
  * <p>为什么不复用 PhotoSearchService：拍照搜题要「答案 + 解析步骤」并写搜题历史，
  * 题库录入只需要题干/选项/答案/难度，解析必须留空由用户自己填。两条路径混用提示词
  * 会把解析文字带进用户题库，所以这里单独一条链路，只共用视觉 provider 客户端。
  *
- * <p>配额与并发策略和拍照搜题一致：调模型前扣，失败退款；4 个信号量挡住并发洪峰。
+ * <p>题库录入不消耗 AI 配额（GLM-4V-Flash 本身免费），改用「每人每日 50 次」的独立计数
+ * 挡住批量刷接口；Redis 不可用时放行，避免限流组件故障阻断正常录入。
  */
 @Service
 public class QuestionExtractionService {
@@ -36,21 +39,23 @@ public class QuestionExtractionService {
     private static final Logger log = LoggerFactory.getLogger(QuestionExtractionService.class);
     private static final int MAX_OPTIONS = 8;
     private static final int MAX_KNOWLEDGE_POINTS = 10;
+    /** 每人每天最多识别多少张题图，防止脚本批量刷免费模型 */
+    private static final int DAILY_EXTRACT_LIMIT = 50;
     /** 视觉调用是同步阻塞的，和拍照搜题一样限制同时进行数量 */
     private static final int MAX_CONCURRENT_EXTRACTIONS = 4;
 
     private final AiProperties properties;
-    private final AiQuotaService quotaService;
     private final AiChatClient aiChatClient;
     private final ObjectMapper objectMapper;
+    private final StringRedisTemplate redis;
     private final Semaphore permits = new Semaphore(MAX_CONCURRENT_EXTRACTIONS);
 
-    public QuestionExtractionService(AiProperties properties, AiQuotaService quotaService,
-                                     AiChatClient aiChatClient, ObjectMapper objectMapper) {
+    public QuestionExtractionService(AiProperties properties, AiChatClient aiChatClient,
+                                     ObjectMapper objectMapper, StringRedisTemplate redis) {
         this.properties = properties;
-        this.quotaService = quotaService;
         this.aiChatClient = aiChatClient;
         this.objectMapper = objectMapper;
+        this.redis = redis;
     }
 
     public QuestionExtractResult extract(Long userId, MultipartFile file) {
@@ -60,6 +65,7 @@ public class QuestionExtractionService {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "拍照识别未配置视觉模型（请设置 ZHIPU_API_KEY 或 AI_VISION_API_KEY / AI_VISION_BASE_URL）");
         }
+        checkDailyLimit(userId);
 
         // 拿不到许可立刻失败，避免请求堆在 Tomcat 线程上等模型
         if (!permits.tryAcquire()) {
@@ -67,26 +73,33 @@ public class QuestionExtractionService {
                     "当前识别题目人数较多，请稍后再试");
         }
         try {
-            AiQuotaService.Pool pool = quotaService.tryConsume(userId);
-            if (pool == null) {
-                throw new BusinessException(ErrorCode.QUOTA_EXHAUSTED,
-                        "本周免费次数已用完，输入兑换码可继续使用");
-            }
-            try {
-                JsonNode response = callVision(provider, image);
-                int tokens = response.path("usage").path("total_tokens").asInt(0);
-                quotaService.addTokens(userId, tokens);
-                return parse(response);
-            } catch (BusinessException e) {
-                quotaService.refund(userId, pool);
-                throw e;
-            } catch (Exception e) {
-                quotaService.refund(userId, pool);
-                log.warn("题库拍照识别失败：{}", e.getMessage());
-                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "题目识别失败，请稍后重试");
-            }
+            JsonNode response = callVision(provider, image);
+            return parse(response);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("题库拍照识别失败：{}", e.getMessage());
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "题目识别失败，请稍后重试");
         } finally {
             permits.release();
+        }
+    }
+
+    private void checkDailyLimit(Long userId) {
+        String key = "extract:daily:" + userId + ":" + LocalDate.now();
+        try {
+            Long used = redis.opsForValue().increment(key);
+            if (used != null && used == 1L) {
+                redis.expire(key, Duration.ofHours(26));
+            }
+            if (used != null && used > DAILY_EXTRACT_LIMIT) {
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
+                        "今日识别次数已达上限（" + DAILY_EXTRACT_LIMIT + " 次），请明天再试");
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("识别次数计数不可用，本次放行：{}", e.getMessage());
         }
     }
 

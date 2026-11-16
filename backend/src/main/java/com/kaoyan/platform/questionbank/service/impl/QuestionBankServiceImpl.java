@@ -61,7 +61,7 @@ public class QuestionBankServiceImpl implements QuestionBankService {
 
     @Override
     public QuestionDraftVO extract(Long userId, MultipartFile file) {
-        // 只做题目转写，不在这一步生成解析；配额扣减、失败退款、并发信号量都在服务内部
+        // 只做题目转写，不在这一步生成解析；每日次数限制与并发信号量都在服务内部
         QuestionExtractResult result = questionExtractionService.extract(userId, file);
 
         QuestionDraftVO draft = new QuestionDraftVO();
