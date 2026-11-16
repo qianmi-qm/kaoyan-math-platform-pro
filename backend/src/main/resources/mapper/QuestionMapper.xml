@@ -101,6 +101,11 @@
     SELECT <include refid="cols"/> FROM question WHERE content_hash = #{contentHash}
   </select>
 
+  <select id="selectByOwnerAndContentHash" resultMap="questionMap">
+    SELECT <include refid="cols"/> FROM question
+    WHERE owner_id = #{ownerId} AND content_hash = #{contentHash}
+  </select>
+
   <select id="selectKpIds" resultType="long">
     SELECT kp_id FROM question_kp WHERE question_id = #{questionId}
   </select>

@@ -47,6 +47,10 @@ public interface QuestionMapper {
     /** 导入幂等：按 content_hash 查重 */
     Question selectByContentHash(@Param("contentHash") String contentHash);
 
+    /** 个人题库导入幂等：只在该用户自己的题里查重 */
+    Question selectByOwnerAndContentHash(@Param("ownerId") Long ownerId,
+                                         @Param("contentHash") String contentHash);
+
     List<Long> selectKpIds(@Param("questionId") Long questionId);
 
     /**

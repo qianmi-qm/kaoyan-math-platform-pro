@@ -241,6 +241,10 @@ export default {  // v3 认证
   myQuestions: (params) => http.get('/question-bank/mine', { params }),
   updateOwnQuestion: (id, payload) => http.put(`/question-bank/${id}`, payload),
   deleteOwnQuestion: (id) => http.delete(`/question-bank/${id}`),
+  importMyQuestions: (formData) =>
+    http.post('/question-bank/import', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then(normalizeImportResult),
 
   // L2 题库
   listQuestions: (params) => http.get('/questions', { params }).then(normalizeQuestionPage),

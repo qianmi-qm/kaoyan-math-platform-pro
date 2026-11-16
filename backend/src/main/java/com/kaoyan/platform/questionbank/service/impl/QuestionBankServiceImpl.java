@@ -12,10 +12,13 @@ import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionKpRow;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import com.kaoyan.platform.question.service.QuestionService;
+import com.kaoyan.platform.question.vo.ImportResultVO;
 import com.kaoyan.platform.questionbank.dto.QuestionBankSaveDTO;
 import com.kaoyan.platform.questionbank.service.QuestionBankService;
 import com.kaoyan.platform.questionbank.vo.OwnedQuestionVO;
 import com.kaoyan.platform.questionbank.vo.QuestionDraftVO;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -46,17 +49,26 @@ public class QuestionBankServiceImpl implements QuestionBankService {
 
     private final QuestionMapper questionMapper;
     private final KnowledgePointMapper knowledgePointMapper;
+    private final QuestionService questionService;
     private final QuestionExtractionService questionExtractionService;
     private final ObjectMapper objectMapper;
 
     public QuestionBankServiceImpl(QuestionMapper questionMapper,
                                    KnowledgePointMapper knowledgePointMapper,
+                                   QuestionService questionService,
                                    QuestionExtractionService questionExtractionService,
                                    ObjectMapper objectMapper) {
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
+        this.questionService = questionService;
         this.questionExtractionService = questionExtractionService;
         this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public ImportResultVO importExcel(Long userId, MultipartFile file) throws IOException {
+        // 复用管理员的解析与校验逻辑，ownerId 非空即写入个人题库
+        return questionService.importExcelForUser(userId, file);
     }
 
     @Override

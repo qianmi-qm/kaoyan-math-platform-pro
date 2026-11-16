@@ -3,6 +3,7 @@ package com.kaoyan.platform.questionbank.controller;
 import com.kaoyan.platform.common.result.PageVO;
 import com.kaoyan.platform.common.result.Result;
 import com.kaoyan.platform.common.support.CurrentUser;
+import com.kaoyan.platform.question.vo.ImportResultVO;
 import com.kaoyan.platform.questionbank.dto.QuestionBankSaveDTO;
 import com.kaoyan.platform.questionbank.service.QuestionBankService;
 import com.kaoyan.platform.questionbank.vo.OwnedQuestionVO;
@@ -10,6 +11,7 @@ import com.kaoyan.platform.questionbank.vo.QuestionDraftVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.io.IOException;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,6 +53,14 @@ public class QuestionBankController {
     @PostMapping
     public Result<OwnedQuestionVO> create(@Valid @RequestBody QuestionBankSaveDTO dto) {
         return Result.ok(questionBankService.create(currentUser.getUserId(), dto));
+    }
+
+    /** 所有登录用户可用；只写入自己的题库，绝不会进公共题库。 */
+    @Operation(summary = "Excel 导入我的题库")
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<ImportResultVO> importExcel(
+            @RequestPart("file") MultipartFile file) throws IOException {
+        return Result.ok(questionBankService.importExcel(currentUser.getUserId(), file));
     }
 
     @Operation(summary = "我的题库分页")

@@ -22,6 +22,12 @@ public interface QuestionService {
      */
     ImportResultVO importExcel(MultipartFile file) throws IOException;
 
+    /**
+     * 用户导入到自己的题库：解析规则与管理员导入一致，但题目 owner_id 记为 ownerId，
+     * contentHash 带用户前缀，只在该用户自己的题里判重，不会碰公共题库。
+     */
+    ImportResultVO importExcelForUser(Long ownerId, MultipartFile file) throws IOException;
+
     PageVO<QuestionVO> page(QuestionQueryDTO query);
 
     /** 详情：带答案与解析，供复盘/自评场景 */

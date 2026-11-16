@@ -14,12 +14,18 @@ const questions = ref([])
 const loading = ref(false)
 const importFile = ref(null)
 const importResult = ref(null)
+const myImportFile = ref(null)
+const myImportResult = ref(null)
+const myImporting = ref(false)
 const error = ref('')
 // 知识点下拉的加载错误要单独存：loadQuestions 开头的 error.value = '' 会把 kp 的报错冲掉，
 // 用户只会看到一个空下拉而不知道原因。
 const kpError = ref('')
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+// 两个导入入口共用一块结果面板：谁刚跑完就展示谁，避免页面上并排两块统计
+const activeResult = computed(() => myImportResult.value || importResult.value)
+const resultScope = computed(() => (myImportResult.value ? '我的题库' : '公共题库'))
 
 async function loadKps() {
   kpError.value = ''
@@ -60,11 +66,34 @@ async function handleImport() {
   const form = new FormData()
   form.append('file', importFile.value)
   try {
+    myImportResult.value = null
     importResult.value = await api.importExcel(form)
     await loadQuestions(true)
   } catch (e) {
     error.value = e.message
   }
+}
+
+async function handleMyImport() {
+  if (!myImportFile.value || myImporting.value) return
+  error.value = ''
+  myImporting.value = true
+  const form = new FormData()
+  form.append('file', myImportFile.value)
+  try {
+    importResult.value = null
+    myImportResult.value = await api.importMyQuestions(form)
+    myImportFile.value = null
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    myImporting.value = false
+  }
+}
+
+function onMyFileChange(event) {
+  myImportFile.value = event.target.files?.[0] || null
+  event.target.value = ''
 }
 
 function onFileChange(event) {
@@ -115,30 +144,47 @@ onMounted(() => { loadKps(); loadQuestions() })
           <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">⌄</span>
         </div>
 
+        <label class="btn-secondary cursor-pointer">
+          <input type="file" accept=".xlsx,.xls" @change="onMyFileChange" class="hidden">
+          {{ myImportFile ? myImportFile.name : '导入个人题库' }}
+        </label>
+        <button
+          @click="handleMyImport"
+          :disabled="!myImportFile || myImporting"
+          class="btn-primary disabled:bg-slate-300"
+        >{{ myImporting ? '导入中…' : '导入' }}</button>
+        <span class="chip bg-slate-50 text-slate-400">仅写入我的题库</span>
+
         <template v-if="isAdmin()">
+          <span class="mx-1 h-5 w-px bg-slate-200"></span>
           <label class="btn-secondary cursor-pointer">
             <input type="file" accept=".xlsx,.xls" @change="onFileChange" class="hidden">
-            {{ importFile ? importFile.name : '批量导入 Excel' }}
+            {{ importFile ? importFile.name : '导入公共题库' }}
           </label>
           <button
             @click="handleImport"
             :disabled="!importFile"
             class="btn-primary disabled:bg-slate-300"
-          >导入</button>
+          >导入公共</button>
         </template>
-        <span v-else class="chip bg-slate-50 text-slate-400">只读题库 · 仅管理员可导入</span>
       </div>
 
-      <div v-if="importResult" class="mt-4 rounded-xl border border-slate-100 bg-slate-50/80 p-4">
+      <div v-if="activeResult" class="mt-4 rounded-xl border border-slate-100 bg-slate-50/80 p-4">
+        <div class="mb-1 text-xs font-medium text-slate-600">导入到「{{ resultScope }}」</div>
         <div class="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500">
-          <span>共 <strong class="text-slate-700">{{ importResult.total }}</strong> 行</span>
-          <span class="text-emerald-600">成功 <strong>{{ importResult.success }}</strong></span>
-          <span class="text-amber-600">重复 <strong>{{ importResult.duplicate }}</strong></span>
-          <span class="text-rose-600">失败 <strong>{{ importResult.failed }}</strong></span>
+          <span>共 <strong class="text-slate-700">{{ activeResult.total }}</strong> 行</span>
+          <span class="text-emerald-600">成功 <strong>{{ activeResult.success }}</strong></span>
+          <span class="text-amber-600">重复 <strong>{{ activeResult.duplicate }}</strong></span>
+          <span class="text-rose-600">失败 <strong>{{ activeResult.failed }}</strong></span>
         </div>
-        <div v-if="importResult.failedRows?.length" class="mt-2 space-y-1 text-xs text-rose-600">
-          <div v-for="(row, i) in importResult.failedRows" :key="i">第 {{ row.row }} 行：{{ row.reason }}</div>
+        <div v-if="activeResult.failedRows?.length" class="mt-2 space-y-1 text-xs text-rose-600">
+          <div v-for="(row, i) in activeResult.failedRows" :key="i">第 {{ row.row }} 行：{{ row.reason }}</div>
         </div>
+        <RouterLink
+          v-if="resultScope === '我的题库' && activeResult.success"
+          to="/my-bank"
+          class="mt-2 inline-block text-xs text-indigo-600 hover:underline"
+        >去看看「我的题库」</RouterLink>
       </div>
     </section>
 

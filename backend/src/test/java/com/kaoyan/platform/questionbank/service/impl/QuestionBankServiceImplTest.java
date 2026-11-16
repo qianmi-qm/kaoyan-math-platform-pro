@@ -1,6 +1,7 @@
 package com.kaoyan.platform.questionbank.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -23,6 +24,8 @@ import com.kaoyan.platform.question.entity.KnowledgePoint;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import com.kaoyan.platform.question.service.QuestionService;
+import com.kaoyan.platform.question.vo.ImportResultVO;
 import com.kaoyan.platform.questionbank.dto.QuestionBankSaveDTO;
 import com.kaoyan.platform.questionbank.vo.OwnedQuestionVO;
 import com.kaoyan.platform.questionbank.vo.QuestionDraftVO;
@@ -52,6 +55,8 @@ class QuestionBankServiceImplTest {
     @Mock
     private KnowledgePointMapper knowledgePointMapper;
     @Mock
+    private QuestionService questionService;
+    @Mock
     private QuestionExtractionService questionExtractionService;
 
     private QuestionBankServiceImpl service;
@@ -59,7 +64,7 @@ class QuestionBankServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new QuestionBankServiceImpl(questionMapper, knowledgePointMapper,
-                questionExtractionService, new ObjectMapper());
+                questionService, questionExtractionService, new ObjectMapper());
     }
 
     private QuestionBankSaveDTO dto(int type, String content, List<String> options) {
@@ -87,6 +92,22 @@ class QuestionBankServiceImplTest {
     }
 
     // ---------------- 创建校验 ----------------
+
+    @Test
+    @DisplayName("Excel 导入：按 ownerId 委托给个人题库导入，不碰公共题库")
+    void importExcel_delegatesToUserScopedImport() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "q.xlsx",
+                "application/vnd.ms-excel", new byte[]{1, 2, 3});
+        ImportResultVO expected = new ImportResultVO();
+        expected.setImported(2);
+        when(questionService.importExcelForUser(USER_ID, file)).thenReturn(expected);
+
+        ImportResultVO actual = service.importExcel(USER_ID, file);
+
+        assertSame(expected, actual);
+        verify(questionService).importExcelForUser(USER_ID, file);
+        verify(questionService, never()).importExcel(any());
+    }
 
     @Test
     @DisplayName("题型不在 1/2/3 → PARAM_ERROR，且不写库")

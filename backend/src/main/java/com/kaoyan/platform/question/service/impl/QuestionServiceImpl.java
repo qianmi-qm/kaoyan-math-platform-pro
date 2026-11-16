@@ -123,6 +123,16 @@ public class QuestionServiceImpl implements QuestionService {
     @Override
     @Transactional
     public ImportResultVO importExcel(MultipartFile file) throws IOException {
+        return importExcel(file, null);
+    }
+
+    @Override
+    @Transactional
+    public ImportResultVO importExcelForUser(Long ownerId, MultipartFile file) throws IOException {
+        return importExcel(file, ownerId);
+    }
+
+    private ImportResultVO importExcel(MultipartFile file, Long ownerId) throws IOException {
         ImportResultVO result = new ImportResultVO();
         Set<String> seenHashes = new HashSet<>();
         try (InputStream in = file.getInputStream()) {
@@ -132,7 +142,7 @@ public class QuestionServiceImpl implements QuestionService {
                     result.setTotalRows(result.getTotalRows() + 1);
                     int excelRow = context.readRowHolder().getRowIndex() + 1;
                     try {
-                        importRow(row, seenHashes, result);
+                        importRow(row, seenHashes, result, ownerId);
                     } catch (RuntimeException e) {
                         result.setFailed(result.getFailed() + 1);
                         result.getFailures().add(new ImportResultVO.FailedRow(excelRow, e.getMessage()));
@@ -147,7 +157,7 @@ public class QuestionServiceImpl implements QuestionService {
         return result;
     }
 
-    private void importRow(QuestionImportRow row, Set<String> seenHashes, ImportResultVO result) {
+    private void importRow(QuestionImportRow row, Set<String> seenHashes, ImportResultVO result, Long ownerId) {
         if (row.getContent() == null || row.getContent().isBlank()) {
             throw new IllegalArgumentException("题干为空");
         }
@@ -162,8 +172,14 @@ public class QuestionServiceImpl implements QuestionService {
         }
         validateOptions(row.getOptions());
 
-        String hash = Hashing.sha256Hex(row.getContent().trim());
-        if (!seenHashes.add(hash) || questionMapper.selectByContentHash(hash) != null) {
+        // 公共题用 SHA-256(题干)；个人题拼用户前缀，两个用户导入同一道题不会撞唯一索引
+        String hash = ownerId == null
+                ? Hashing.sha256Hex(row.getContent().trim())
+                : Hashing.sha256Hex("u" + ownerId + "|" + row.getContent().trim());
+        Question exists = ownerId == null
+                ? questionMapper.selectByContentHash(hash)
+                : questionMapper.selectByOwnerAndContentHash(ownerId, hash);
+        if (!seenHashes.add(hash) || exists != null) {
             result.setDuplicated(result.getDuplicated() + 1);
             return;
         }
@@ -175,6 +191,7 @@ public class QuestionServiceImpl implements QuestionService {
         question.setAnswer(row.getAnswer());
         question.setAnalysis(row.getAnalysis());
         question.setDifficulty(row.getDifficulty());
+        question.setOwnerId(ownerId);
         question.setContentHash(hash);
         questionMapper.insert(question);
         for (Long kpId : resolveKpIds(row.getKpNames())) {
