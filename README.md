@@ -1,6 +1,6 @@
 # 考研高等数学学习平台（v3）
 
-Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每周免费配额与卡密付费池、修改密码、邮箱验证与找回密码**；后端 116 个单测 + 前端 40 个单测 + 3 条端到端用例全绿，Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份）实际启动验证通过，并已部署到 2C2G 云服务器。
+Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每周免费配额与卡密付费池、修改密码、邮箱验证与找回密码**；后端 133 个单测 + 前端 42 个单测 + 3 条端到端用例全绿，Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份）实际启动验证通过，并已部署到 2C2G 云服务器。
 
 > 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。零基础按 [`LEARNING_V4.md`](docs/LEARNING_V4.md) 的 21 天顺序学（v4 卡密版本配套）；面向面试的完整速通手册见 [`LEARNING_MANUAL_V5.md`](docs/LEARNING_MANUAL_V5.md)（7 天 / 10 天两条路线，含部署复盘与 24 道高频问答）。
 
@@ -15,12 +15,12 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | `MasteryCalculatorTest`（10 个用例） | 全绿 |
 | `EbbinghausSchedulerTest`（阶段推进） | 全绿 |
 | `SpacedRepetitionSchedulerTest`（DSR 公式与毕业阈值） | 全绿 |
-| `mvn test` | 116/116 通过 |
-| `npm test`（Vitest） | 40/40 通过 |
+| `mvn test` | 133/133 通过 |
+| `npm test`（Vitest） | 42/42 通过 |
 | `npm run test:e2e`（Playwright） | 3/3 通过 |
 | v1 业务链路（L1～L6） | 通过（v1 历史记录已清理） |
 | v3 认证 / 多用户 | 登录、注册、401、user_id 隔离通过 |
-| v3 权限 | 普通用户题库写接口/详情 403；管理员可导入 |
+| v3 权限 | 公共题库写接口/详情 403（仅 ADMIN）；个人题库所有登录用户可新增/导入，只能操作自己的题 |
 | v3 限流 | 同一账号+IP 5 次错误 → 429；同 IP 30 次跨账号错误 → 429（Redis 计数） |
 | v3 管理员引导 | ADMIN_USERNAME / ADMIN_PASSWORD 可独立创建/提升管理员 |
 | v3 用户管理 | ADMIN 可在 `/admin` 查看用户、调整角色，不能改自己 |
@@ -35,11 +35,14 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 | v3 token | access 2h + refresh 7d，刷新轮换，登出/改密递增 token_version 撤销旧 token |
 | v3 AI 配额 | 每用户**每周（周一重置）10 次**真实模型调用，Redis/MySQL 记录用量；缓存与降级不扣 |
 | v4 卡密 | 线下收款 → 后台 `/admin/codes` 生成卡密（默认 10 次/张）→ 用户输入兑换 → 次数入 `ai_bonus_quota`，不随周重置 |
+| 个人题库 | 所有登录用户可「拍照识别 / Excel 导入」到自己的题库（`question.owner_id`），彼此不可见，同名题不冲突；公共题库仍仅 ADMIN 可写 |
+| 公共讲解缓存 | 公共题讲解按「题目 + 答案指纹」存 `ai_explanation_public`，命中不扣配额、不调模型；`POST /api/admin/ai/warmup` 可批量预热 |
+| 拍照录入 | 默认走智谱 GLM-4V-Flash（免费），只产出题干/选项/答案/难度，解析留空；每人每日 50 次上限，不消耗 AI 配额 |
 | Redis 报告缓存 | 命中 / 提交后失效 / Redis 宕机降级通过 |
 | AI 错题讲解 | SSE 首调 / 二次读库 / 无 key 降级通过 |
 | Docker Compose | 五容器 `up`（MySQL 3306 / 后端 8080 / 前端 5173；Redis 与备份容器仅内网） |
 
-红灯不是缺陷，是完成定义——当前 159 个测试（116 后端 + 40 前端 + 3 端到端）已全部转绿。
+红灯不是缺陷，是完成定义——当前 178 个测试（133 后端 + 42 前端 + 3 端到端）已全部转绿。
 
 ## 验证记录（2026-10-19）
 
@@ -47,9 +50,9 @@ Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2�
 
 | 项 | 结果 |
 |----|------|
-| 单元测试 | 116/116 通过（后端） |
+| 单元测试 | 133/133 通过（后端） |
 | v3 认证 | 无 token 401；learner + 本地配置密码登录 200；错密码 401 |
-| v3 权限 | bob（USER）创建/导入题目 403；learner（ADMIN）可管理；详情接口仅 ADMIN |
+| v3 权限 | bob（USER）不能新增/导入公共题目 403，但可导入到自己的题库；learner（ADMIN）可管理公共题库；详情接口仅 ADMIN |
 | v3 限流 | 同一账号+IP 5 次密码错误后第 6 次 429；跨账号同 IP 30 次也 429 |
 | v3 token | refresh 轮换成功；旧 access/旧 refresh 均 401；logout 后 access 401 |
 | v3 AI 配额 | mock 一次调用后 used=1、token_estimate>0；无 key 降级不扣配额 |
@@ -137,11 +140,11 @@ docker compose up -d --build
 ```bash
 cd backend
 mvn compile        # 编译
-mvn test           # 116 个验收测试全绿
+mvn test           # 133 个验收测试全绿
 
 cd ../frontend
 npm install        # 首次安装（Docker 构建走 npm ci，锁文件已同步）
-npm test           # Vitest：契约层 / token 持久化 / 答案比对 40 个用例
+npm test           # Vitest：契约层 / token 持久化 / 答案比对 / 公式归一化 42 个用例
 npm run test:e2e   # Playwright：登录页、忘记密码、注册后进入复习页（首次先跑 npx playwright install chromium）
 ```
 
@@ -159,9 +162,9 @@ backend/
     review/      # 复习模块 + SpacedRepetitionScheduler（DSR 调度）与 EbbinghausScheduler（阶段展示）（L5）
     ai/          # v2：错题 AI 讲解（SSE + 落库 + 降级）
   src/main/resources/
-    db/schema.sql        # 11 张表 DDL + 初始数据（启动迁移再补 ai_bonus_quota / redemption_code，实际 13 张）
+    db/schema.sql        # 12 张表 DDL + 初始数据（启动迁移再补 ai_bonus_quota / redemption_code，实际 14 张）
     mapper/*.xml         # MyBatis SQL
-  src/test/java/         # 验收测试：116 个用例（冒烟 + 掌握度 + 复习调度/毕业 + mapper XML + 练习 + service 层 + v2/v3 安全/配额/邮件/拍照/历史 + v4 卡密）
+  src/test/java/         # 验收测试：133 个用例（27 个测试类，含 v2/v3 安全/配额/邮件/拍照/历史、v4 卡密、个人题库）
 frontend/
   src/views/     # 六页面（登录/题库/练习/报告/复习/账号）+ 管理员用户页
   src/auth.js    # token 持久化 / 登录态 / mock 模式 / 多标签同步

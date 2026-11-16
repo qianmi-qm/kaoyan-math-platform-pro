@@ -13,7 +13,7 @@
 
 - 一个已经写完、测试过、并且部署到腾讯云轻量服务器（2 核 2G）上、能用公网 IP 打开的真实项目。
 - 5 个容器：MySQL、Redis、Spring Boot 后端、Nginx 前端、MySQL 每日备份。
-- 后端 116 个单元/接口测试，前端 40 个单元测试，3 条 Playwright 端到端测试。
+- 后端 133 个单元/接口测试，前端 42 个单元测试，3 条 Playwright 端到端测试。
 - 一堆旧文档（LEARNING_V4、CODE_TOUR、ARCHITECTURE 等），它们记录的是开发过程，**内容有过期**。本手册以代码为准，冲突处在最后一章统一列出。
 
 ### 三种阅读路径
@@ -78,7 +78,7 @@
            │ JDBC                         │ HTTPS
 ┌──────────▼──────────┐        ┌──────────▼───────────────────┐
 │ MySQL（kaoyan-mysql）│        │ DeepSeek / OpenAI 兼容 API    │
-│ 13 张表，题目/记录/  │        │ 文本讲解 + 图片识别（vision）  │
+│ 14 张表，题目/记录/  │        │ 文本讲解 + 图片识别（vision）  │
 │ 配额/卡密            │        └──────────────────────────────┘
 └──────────┬──────────┘
            │
@@ -387,7 +387,7 @@ AI 讲解的文本还要额外处理：`**加粗**` 转 `<strong>`、换行转 `
 - **页面数据**：每个 View 自己的 `ref/reactive`，请求回来赋值；没有全局 store。
 - **为什么不用 Pinia**：项目只有登录态需要跨页面共享，一个模块足够；引入 Pinia 是过度设计。面试时这是加分回答。
 
-### 前端 40 个测试分别在测什么
+### 前端 42 个测试分别在测什么
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -403,7 +403,7 @@ AI 讲解的文本还要额外处理：`**加粗**` 转 `<strong>`、换行转 `
 ```powershell
 cd "E:\the first ai program\kaoyan-math-platform\frontend"
 npm install
-npm test                 # 跑 40 个单元测试
+npm test                 # 跑 42 个单元测试
 npm run dev              # 本地 5173，后端要另起
 ```
 
@@ -425,7 +425,7 @@ npm run dev              # 本地 5173，后端要另起
 - "讲讲你的前端架构。" → Vue 3 + Vite + Tailwind，按页面拆 View，公共请求收敛到 api 层，登录态一个轻模块，路由守卫做体验、后端做真权限。
 - "token 存哪？有什么风险？" → localStorage，方便但要防 XSS；已用 DOMPurify，进一步可用 HttpOnly Cookie。
 - "公式怎么渲染的？" → KaTeX + 转义 + DOMPurify 白名单，`$` 行内、`$$` 块级。
-- "40 个测试怎么分的？" → 工具函数占大头（normalize 20、math 8），auth 10，http 2，因为工具函数最容易回归。
+- "42 个测试怎么分的？" → 工具函数占大头（normalize 20、math 10），auth 10，http 2，因为工具函数最容易回归。
 
 ---
 
@@ -606,16 +606,16 @@ TTL "login:你的用户名:你的IP"
 
 | 文件 | 看什么 |
 |---|---|
-| `backend/src/main/resources/db/schema.sql` | 11 张表的 DDL、索引、生成列、外键 |
+| `backend/src/main/resources/db/schema.sql` | 12 张表的 DDL、索引、生成列、外键 |
 | `backend/.../common/migration/QuotaSchemaMigration.java` | 启动时幂等补 `ai_bonus_quota`、`redemption_code` |
 | `backend/src/main/resources/mapper/QuestionMapper.xml` | 分页、筛选、`selectRandomFromId` |
 | `backend/src/main/resources/mapper/PracticeRecordMapper.xml` | 统计、最近 N 条、窗口函数 |
 | `backend/.../question/service/impl/QuestionServiceImpl.java` | `content_hash` 计算与导入去重 |
 | `backend/src/main/resources/db/seed.sql` | 首行 `SET NAMES utf8mb4;`、初始知识点 |
 
-### 13 张表
+### 14 张表
 
-`schema.sql` 建了 11 张，启动时 `QuotaSchemaMigration` 又补了 2 张（卡密和付费额度），合计 13 张。
+`schema.sql` 建了 12 张（含后加的 `ai_explanation_public` 公共讲解缓存），启动时 `QuotaSchemaMigration` 又补了 2 张（卡密和付费额度），合计 14 张。`question` 表另有 `owner_id`（NULL=公共题），由启动迁移补列。
 
 | 表 | 作用 | 关键字段 / 约束 |
 |---|---|---|
@@ -979,6 +979,32 @@ docker exec -it kaoyan-mysql mysql -uroot -p -e "USE kaoyan; SELECT * FROM ai_us
 - "模型返回格式不稳定怎么办？" → 低温度、严格 JSON 指令、解析失败重试一次、最终降级提示。
 - "成本怎么控制？" → 限上下文、限输出、缓存讲解、全站日上限、免费+付费分层。
 
+### 5.7 后续迭代：个人题库、共享讲解缓存与免费视觉模型
+
+这一节是项目上线后又加的一轮功能，面试时可以用来说明「上线之后怎么按成本反馈继续演进」。
+
+**一、个人题库（数据隔离 + 权限边界）**
+
+- `question.owner_id`：`NULL` 表示公共题，非空表示某个用户的私有题；列表查询条件变成 `owner_id IS NULL OR owner_id = 当前用户`。
+- 私有题的 `content_hash` 拼上 `u{userId}|` 前缀，只在该用户自己的题里判重——两个用户导入同一道题不会撞唯一索引。
+- 删除私有题时若已有 `practice_record` 外键引用，直接拒绝，避免统计和错题本出现空洞。
+- 管理员接口收紧到 `owner_id IS NULL`，只能管公共题库，兑现「私有题库完全私有」。
+
+**二、公共题讲解共享缓存（省钱的核心）**
+
+- 表 `ai_explanation_public`：按「题目 + 答案指纹」缓存讲解，一份内容对所有用户有效。
+- 判价顺序变成：个人缓存 → 公共题共享缓存（命中不扣费不调模型）→ 配额判定 → 调模型。
+- 管理员接口 `POST /api/admin/ai/warmup?limit=N` 可以批量预热，把公共题的讲解先算好。
+
+**三、拍照录入题库：免费视觉模型 + 独立限流**
+
+- 图片识别走智谱 `GLM-4V-Flash`（免费），失败的配置为空时回退到通用 vision 模型。
+- 识别只产出「题干/选项/答案/难度」，**解析留空**——AI 编的解析一旦入库就成了错误知识。
+- 录入不消耗用户 AI 配额（模型本身免费），改用「每人每日 50 次」的 Redis 计数挡脚本；Redis 故障时放行。
+- 仍保留 `Semaphore(4)`，同步调用最多 4 张图同时在内存里，2G 机器不会被撑爆。
+
+**面试金句**：「公共题讲解我做了共享缓存并预热，之后所有用户看讲解都是零 token；用户自建题库的拍照识别换成了免费的 GLM-4V-Flash，但加了每日次数限制防止被脚本刷。」
+
 ---
 
 ## 第 6 天 · 认证与安全
@@ -1204,7 +1230,7 @@ curl.exe -s -X POST http://localhost:8080/api/admin/redemption-codes `
 | `frontend/src/api/http.test.js` | 401 刷新与重放怎么测 |
 | `frontend/e2e/smoke.spec.js` | 3 条 E2E 的真实断言 |
 
-### 后端 116 个用例（25 个测试类）
+### 后端 133 个用例（27 个测试类）
 
 | 测试类 | 数量 | 大致覆盖 |
 |---|---|---|
@@ -1234,9 +1260,9 @@ curl.exe -s -X POST http://localhost:8080/api/admin/redemption-codes `
 | `ReportCacheServiceTest` | 1 | 报告缓存 TTL 与降级 |
 | `AiChatClientTest` | 1 | URL 拼接、SSE 解析 |
 
-合计 116，25 个测试类。数字会随代码变化，**以 `mvn test` 的实际输出为准**；面试时说"一百多个后端测试"也安全。
+合计 133，27 个测试类。数字会随代码变化，**以 `mvn test` 的实际输出为准**；面试时说"一百多个后端测试"也安全。
 
-### 前端 40 个用例
+### 前端 42 个用例
 
 见第 2 天表格。特点：**大部分是纯函数测试**，不依赖浏览器和网络，跑得快（几秒）。
 
@@ -1324,7 +1350,7 @@ npx playwright test --headed                 # 看得见浏览器
 
 ### 面试可能怎么问
 
-- "项目有测试吗？" → 116 后端 + 40 前端 + 3 E2E，说清分层和重点。
+- "项目有测试吗？" → 133 后端 + 42 前端 + 3 E2E，说清分层和重点。
 - "AI 怎么测？" → Mock `AiChatClient`，覆盖缓存、配额、超时、降级、退款，不打真实 API。
 - "并发怎么测？" → 多线程 + CountDownLatch 同时兑换同一张卡密，断言只有 1 次成功。
 - "测试覆盖率多少？" → 如实说没接 JaCoCo，重点是核心链路覆盖；改进方向是加覆盖率门禁。
@@ -1754,7 +1780,7 @@ tail -f /var/log/nginx/access.log
 
 - 独立开发考研数学 AI 刷题平台（Vue 3 + Spring Boot + MySQL + Redis），Docker Compose 编排 5 容器部署于 2C2G 云服务器，支持注册登录、题库练习、拍照搜题、AI 流式讲解、错题复习与学习报告。
 - 设计三层 AI 配额体系（每周免费 10 次 + 卡密付费池 + Redis 全站日上限），配合失败退款与 Redis 故障放行，将单次讲解成本控制在约 0.005 元并把最坏月成本锁定在数百元。
-- 基于条件 UPDATE + 事务实现卡密与额度并发安全扣减，编写 116 个后端测试、40 个前端测试与 3 条 Playwright E2E；通过 JVM/InnoDB/容器内存上限与 swap 调优保障 2C2G 环境稳定运行。
+- 基于条件 UPDATE + 事务实现卡密与额度并发安全扣减，编写 133 个后端测试、42 个前端测试与 3 条 Playwright E2E；通过 JVM/InnoDB/容器内存上限与 swap 调优保障 2C2G 环境稳定运行。
 
 写法要点：**动词开头、技术栈具体、数字可验证、不吹"高并发"**。
 
@@ -1764,7 +1790,7 @@ tail -f /var/log/nginx/access.log
 
 1. **承认协作方式**：需求、架构、技术选型、验收标准是我定的；具体代码大量借助 AI 生成，我再逐段读懂、改错、补测试。这在现在的开发里是正常效率工具。
 2. **说清边界设置**：我先把接口契约、表结构、错误码、配额规则定死，AI 只在我划的框里写实现；涉及并发、事务、鉴权的关键路径我要求逐行解释并自己复核。
-3. **拿测试当证据**：116 个后端测试 + 40 个前端测试 + 3 条 E2E，核心业务（登录、配额、卡密、判分）都有用例；AI 生成的代码必须跑绿才算完成。
+3. **拿测试当证据**：133 个后端测试 + 42 个前端测试 + 3 条 E2E，核心业务（登录、配额、卡密、判分）都有用例；AI 生成的代码必须跑绿才算完成。
 4. **讲评审习惯**：每次改动我看三件事——SQL 有没有注入和全表扫描、事务边界对不对、异常有没有吞掉；部署前在本地完整跑一遍 compose，再按脚本上线。
 
 收尾一句：**"AI 能写代码，但不能替我负责。能讲清楚每一行为什么这么写，才是我的价值。"**
@@ -1776,7 +1802,7 @@ tail -f /var/log/nginx/access.log
 - 两个错误码：4291 免费池+付费池都空，4292 全站日上限到顶。
 - 两个并发 SQL：`WHERE status='UNUSED'`、`WHERE remaining > 0`。
 - 三个内存参数：`-Xmx384m`、`innodb_buffer_pool_size=256M`、2G swap。
-- 三个数字：测试 116 / 40 / 3；免费 10 次/周；卡密 12 位。
+- 三个数字：测试 133 / 42 / 3；免费 10 次/周；卡密 12 位。
 - 一句边界："当前没做 HTTPS、支付、多实例，下一步是……"
 
 ### 必读代码（面试前只复查这 6 处）
@@ -1928,7 +1954,7 @@ tail -f /var/log/nginx/access.log
 
 ### 第 4 天（4 项）
 
-- [ ] 能说出 13 张表的名字和用途
+- [ ] 能说出 14 张表的名字和用途
 - [ ] 能解释 5 个关键索引为什么建
 - [ ] 能讲清 content_hash 幂等去重
 - [ ] 能用 EXPLAIN 判断是否命中索引
@@ -1949,7 +1975,7 @@ tail -f /var/log/nginx/access.log
 
 ### 第 7 天（3 项）
 
-- [ ] 能说出 116 / 40 / 3 分别是什么
+- [ ] 能说出 133 / 42 / 3 分别是什么
 - [ ] 能解释为什么 E2E 只写 3 条
 - [ ] 能自己加一个前后端测试并跑绿
 
@@ -1980,11 +2006,11 @@ tail -f /var/log/nginx/access.log
 | 旧文档说法 | 代码事实 |
 |---|---|
 | "四容器" | 实际 5 个：多了 `kaoyan-mysql-backup` |
-| "后端 114 个单测" | 实际 `@Test` 共 116 个 |
+| "后端 114 个单测" | 实际 `@Test` 共 133 个（27 个测试类） |
 | "每日 20 次免费额度"（V3/DECISION_LOG） | 当前是**每周 10 次**，`ai_usage.usage_date` 存本周周一 |
 | "注册限流 10 次/小时，待放宽" | 代码已是 **50 次/小时** |
 | "nginx 开 gzip 是待办" | `frontend/nginx.conf` 已实现 gzip 与长缓存 |
-| "11 张表" | 11 张 + 启动迁移补的 `ai_bonus_quota`、`redemption_code`，共 13 张 |
+| "11 张表" | schema.sql 12 张 + 启动迁移补的 `ai_bonus_quota`、`redemption_code`，共 14 张 |
 | "拍照搜题流式输出" | 拍照是一次性 JSON；只有 AI 讲解走 SSE 流式 |
 | "AI 讲解可多轮追问" | 未实现，当前是单轮生成 |
 | "已上 HTTPS" | 未实现，当前是 80 端口 HTTP，可作为改进方向 |
