@@ -12,6 +12,7 @@ const userMenu = ref(null)
 
 const primaryNavs = [
   { to: '/bank', label: '题库', icon: '∑' },
+  { to: '/my-bank', label: '我的题库', icon: '✚' },
   { to: '/photo', label: '拍照搜题', icon: '◉' },
   { to: '/practice', label: '练习', icon: '✎' },
   { to: '/report', label: '每日报告', icon: '◔' },
@@ -129,6 +130,9 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
               <div class="my-1 h-px bg-slate-100"></div>
               <RouterLink to="/account" class="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50">
                 <span class="text-slate-400">⚙</span>账号设置
+              </RouterLink>
+              <RouterLink to="/my-bank" class="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50 lg:hidden">
+                <span class="text-slate-400">✚</span>我的题库
               </RouterLink>
               <RouterLink to="/report" class="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50 lg:hidden">
                 <span class="text-slate-400">◔</span>学习报告

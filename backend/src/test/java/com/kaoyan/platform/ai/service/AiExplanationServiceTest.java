@@ -1,0 +1,154 @@
+package com.kaoyan.platform.ai.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.config.AiProperties;
+import com.kaoyan.platform.ai.entity.AiExplanation;
+import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
+import com.kaoyan.platform.ai.support.AnswerFingerprint;
+import com.kaoyan.platform.ai.vo.PublicExplanationWarmupVO;
+import com.kaoyan.platform.common.support.CurrentUser;
+import com.kaoyan.platform.practice.entity.PracticeRecord;
+import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
+import com.kaoyan.platform.question.entity.Question;
+import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
+import com.kaoyan.platform.question.mapper.QuestionMapper;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+/**
+ * AI 讲解缓存与预热：重点保证「命中缓存不扣配额」这条省钱规则不被改回去。
+ */
+@ExtendWith(MockitoExtension.class)
+@DisplayName("AI 讲解共享缓存")
+class AiExplanationServiceTest {
+
+    private static final Long USER_ID = 7L;
+    private static final Long RECORD_ID = 11L;
+    private static final Long QUESTION_ID = 5L;
+
+    @Mock
+    private PracticeRecordMapper practiceRecordMapper;
+    @Mock
+    private QuestionMapper questionMapper;
+    @Mock
+    private KnowledgePointMapper knowledgePointMapper;
+    @Mock
+    private AiExplanationMapper aiExplanationMapper;
+    @Mock
+    private AiQuotaService quotaService;
+    @Mock
+    private CurrentUser currentUser;
+    @Mock
+    private AiChatClient aiChatClient;
+
+    private AiExplanationService service;
+    private AiProperties properties;
+
+    @BeforeEach
+    void setUp() {
+        properties = new AiProperties();
+        properties.setBaseUrl("https://api.example.com/v1");
+        properties.setApiKey("test-key");
+        service = new AiExplanationService(practiceRecordMapper, questionMapper,
+                knowledgePointMapper, aiExplanationMapper, quotaService, properties,
+                currentUser, new ObjectMapper(), aiChatClient);
+    }
+
+    private PracticeRecord record(String submittedAnswer) {
+        PracticeRecord record = new PracticeRecord();
+        record.setId(RECORD_ID);
+        record.setUserId(USER_ID);
+        record.setQuestionId(QUESTION_ID);
+        record.setSubmittedAnswer(submittedAnswer);
+        return record;
+    }
+
+    private Question question(Long ownerId) {
+        Question question = new Question();
+        question.setId(QUESTION_ID);
+        question.setType(1);
+        question.setContent("求极限");
+        question.setAnswer("A");
+        question.setAnalysis("参考解析");
+        question.setDifficulty(2);
+        question.setOwnerId(ownerId);
+        return question;
+    }
+
+    @Test
+    @DisplayName("公共题命中共享缓存：直接返回，不扣配额、不写用户缓存")
+    void publicCacheHitDoesNotConsumeQuota() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(null));
+        when(aiExplanationMapper.selectPublicContent(QUESTION_ID, "")).thenReturn("共享讲解");
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService, never()).tryConsume(anyLong());
+        verify(quotaService, never()).refund(anyLong(), any());
+        verify(aiExplanationMapper, never())
+                .selectByUserQuestionAndAnswer(anyLong(), anyLong(), anyString());
+        verify(aiExplanationMapper, never()).upsert(any());
+    }
+
+    @Test
+    @DisplayName("命中用户级缓存：同样不扣配额")
+    void userCacheHitDoesNotConsumeQuota() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(USER_ID));
+        AiExplanation cached = new AiExplanation();
+        cached.setContent("之前的讲解");
+        when(aiExplanationMapper.selectByUserQuestionAndAnswer(
+                USER_ID, QUESTION_ID, AnswerFingerprint.hash("B"))).thenReturn(cached);
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService, never()).tryConsume(anyLong());
+    }
+
+    @Test
+    @DisplayName("预热：未命中时生成讲解并写入公共缓存，不扣任何用户配额")
+    void warmupGeneratesAndWritesPublicCache() throws Exception {
+        when(questionMapper.selectPublicWithoutExplanation(5))
+                .thenReturn(List.of(question(null)));
+        when(questionMapper.selectKpIds(QUESTION_ID)).thenReturn(List.of());
+        when(aiChatClient.postJson(anyString(), anyString(), any(), any())).thenReturn(
+                new ObjectMapper().readTree(
+                        "{\"choices\":[{\"message\":{\"content\":\"预热讲解\"}}]}"));
+
+        PublicExplanationWarmupVO result = service.warmup(5);
+
+        assertEquals(1, result.getGenerated());
+        assertEquals(0, result.getFailed());
+        verify(aiExplanationMapper).upsertPublic(QUESTION_ID, "", "预热讲解", "deepseek-chat");
+        verify(quotaService, never()).tryConsume(anyLong());
+    }
+
+    @Test
+    @DisplayName("预热开关关闭：整批跳过，不调模型")
+    void warmupSkippedWhenPublicCacheDisabled() {
+        properties.getPublicCache().setEnabled(false);
+        when(questionMapper.selectPublicWithoutExplanation(20))
+                .thenReturn(List.of(question(null)));
+
+        PublicExplanationWarmupVO result = service.warmup(20);
+
+        assertEquals(0, result.getGenerated());
+        assertEquals(1, result.getSkipped());
+        verify(aiChatClient, never()).postJson(anyString(), anyString(), any(), any());
+    }
+}

@@ -27,7 +27,22 @@ public class AiProperties {
     private boolean visionEnabled = true;
     private String visionBaseUrl = "";
     private String visionApiKey = "";
-    private String visionModel = "gpt-4o-mini";
+    private String visionModel = "glm-4v-flash";
     private int visionTimeoutSeconds = 90;
     private int visionMaxImageMb = 8;
+
+    /**
+     * 智谱视觉专用 provider：只用于图片识别（题干转写），文字讲解仍走 base-url。
+     * zhipuApiKey 为空时回退到上面的 vision-* 配置，避免老部署必须改配置才能启动。
+     */
+    private String zhipuApiKey = "";
+    private String zhipuBaseUrl = "https://open.bigmodel.cn/api/paas/v4";
+
+    /** 公共题讲解共享缓存开关；关闭后公共题和自建题一样每次按用户缓存/扣配额 */
+    private PublicCache publicCache = new PublicCache();
+
+    @Data
+    public static class PublicCache {
+        private boolean enabled = true;
+    }
 }

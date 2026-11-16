@@ -1,11 +1,13 @@
 package com.kaoyan.platform.ai.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.kaoyan.platform.ai.config.AiProperties;
 import java.net.URI;
 import java.time.Duration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 
 /**
@@ -41,5 +43,27 @@ public class AiChatClient {
                 .retrieve()
                 .bodyToMono(JsonNode.class)
                 .block(timeout);
+    }
+
+    /**
+     * 视觉识别专用 provider：配了 ZHIPU_API_KEY 就走智谱 GLM-4V-Flash，
+     * 否则回退到原来的 vision-* 配置，老部署不改环境变量也能继续用。
+     */
+    public VisionProvider visionProvider(AiProperties properties) {
+        if (StringUtils.hasText(properties.getZhipuApiKey())) {
+            return new VisionProvider(properties.getZhipuBaseUrl(), properties.getZhipuApiKey(),
+                    properties.getVisionModel());
+        }
+        return new VisionProvider(properties.getVisionBaseUrl(), properties.getVisionApiKey(),
+                properties.getVisionModel());
+    }
+
+    public record VisionProvider(String baseUrl, String apiKey, String model) {
+
+        public boolean configured() {
+            return StringUtils.hasText(baseUrl)
+                    && StringUtils.hasText(apiKey)
+                    && StringUtils.hasText(model);
+        }
     }
 }

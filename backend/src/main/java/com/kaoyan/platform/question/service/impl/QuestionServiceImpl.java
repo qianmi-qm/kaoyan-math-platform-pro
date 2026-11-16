@@ -84,6 +84,10 @@ public class QuestionServiceImpl implements QuestionService {
         if (existing == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在");
         }
+        // 管理员接口不能改用户私有题，否则「完全私有」的承诺就失效了
+        if (existing.getOwnerId() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在");
+        }
         List<Long> kpIds = List.copyOf(new LinkedHashSet<>(dto.getKpIds()));
         if (knowledgePointMapper.selectByIds(kpIds).size() != kpIds.size()) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "存在不存在的知识点 id");
@@ -232,6 +236,10 @@ public class QuestionServiceImpl implements QuestionService {
     public QuestionVO detail(Long id) {
         Question question = questionMapper.selectById(id);
         if (question == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在：" + id);
+        }
+        // 管理员后台只维护公共题库；用户自建题属于私有数据，按不存在处理，避免越权读取
+        if (question.getOwnerId() != null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在：" + id);
         }
         return toVO(question, true);

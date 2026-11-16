@@ -41,9 +41,11 @@ CREATE TABLE IF NOT EXISTS question (
   answer       TEXT NOT NULL COMMENT '正确答案',
   analysis     TEXT NULL COMMENT '解析，LaTeX 原文',
   difficulty   TINYINT NOT NULL DEFAULT 2 COMMENT '1易 2中 3难',
-  content_hash CHAR(64) NOT NULL UNIQUE COMMENT 'SHA-256(题干)，批量导入幂等去重',
+  owner_id     BIGINT NULL COMMENT '自建题创建者；NULL 表示系统公共题',
+  content_hash CHAR(64) NOT NULL UNIQUE COMMENT 'SHA-256(题干)，批量导入幂等去重；自建题带用户前缀',
   created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_question_owner (owner_id)
 ) ENGINE = InnoDB COMMENT '题目';
 
 CREATE TABLE IF NOT EXISTS knowledge_point (
@@ -127,6 +129,17 @@ CREATE TABLE IF NOT EXISTS ai_explanation (
   UNIQUE KEY uk_user_question_answer (user_id, question_id, answer_hash),
   KEY idx_question (question_id)
 ) ENGINE = InnoDB COMMENT 'AI 错题讲解（同一用户同一题同一答案复用，控制 token）';
+
+CREATE TABLE IF NOT EXISTS ai_explanation_public (
+  id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+  question_id BIGINT NOT NULL COMMENT '公共题 id（question.owner_id 为 NULL）',
+  answer_hash CHAR(64) NOT NULL DEFAULT '' COMMENT '与用户级缓存对齐；公共讲解统一为空串',
+  content     MEDIUMTEXT NOT NULL COMMENT '预生成的讲解全文',
+  model       VARCHAR(64) NULL COMMENT '生成所用模型名',
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_public_question_answer (question_id, answer_hash)
+) ENGINE = InnoDB COMMENT '公共题 AI 讲解共享缓存（所有用户免费命中）';
 
 CREATE TABLE IF NOT EXISTS ai_usage (
   id             BIGINT PRIMARY KEY AUTO_INCREMENT,

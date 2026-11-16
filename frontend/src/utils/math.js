@@ -6,6 +6,11 @@ import katex from 'katex'
 export function renderMath(text) {
   if (!text) return ''
   let html = escapeHtml(text)
+  // AI 模型习惯用 LaTeX 的 \(...\) 与 \[...\] 包裹公式，而站内只支持 $ / $$
+  // 不先归一化的话，整段公式会以 \( \frac{1}{2} \) 这样的源码形式直接显示出来
+  html = html
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => `$$${expr}$$`)
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, expr) => `$${expr}$`)
   // 行间公式 $$...$$
   html = html.replace(/\$\$([^$]+?)\$\$/g, (_, expr) => {
     try {

@@ -108,7 +108,9 @@ public class PracticeServiceImpl implements PracticeService {
                     throw new BusinessException(ErrorCode.PARAM_ERROR, "mode=QUESTION 时 questionId 必填");
                 }
                 Question question = questionMapper.selectById(dto.getQuestionId());
-                if (question == null) {
+                // 指定题号也必须校验归属：否则猜到 id 就能练到别人的私有题
+                if (question == null
+                        || (question.getOwnerId() != null && !question.getOwnerId().equals(userId))) {
                     throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在");
                 }
                 yield List.of(question);

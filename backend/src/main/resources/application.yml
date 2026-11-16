@@ -76,6 +76,12 @@ app:
     vision-enabled: ${AI_VISION_ENABLED:true}
     vision-base-url: ${AI_VISION_BASE_URL:https://api.openai.com/v1}
     vision-api-key: ${AI_VISION_API_KEY:}
-    vision-model: ${AI_VISION_MODEL:gpt-4o-mini}
+    vision-model: ${AI_VISION_MODEL:glm-4v-flash}
     vision-timeout-seconds: ${AI_VISION_TIMEOUT_SECONDS:90}
     vision-max-image-mb: ${AI_VISION_MAX_IMAGE_MB:8}
+    # 图片识别优先走智谱 GLM-4V-Flash；ZHIPU_API_KEY 为空时回退到上面的 vision-* 配置
+    zhipu-api-key: ${ZHIPU_API_KEY:}
+    zhipu-base-url: ${ZHIPU_BASE_URL:https://open.bigmodel.cn/api/paas/v4}
+    # 公共题讲解共享缓存：命中即免费返回，不扣用户次数
+    public-cache:
+      enabled: ${AI_PUBLIC_CACHE_ENABLED:true}

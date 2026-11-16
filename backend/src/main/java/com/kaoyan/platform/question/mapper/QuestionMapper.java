@@ -16,8 +16,19 @@ public interface QuestionMapper {
 
     int deleteQuestionKp(@Param("questionId") Long questionId);
 
+    /** 删除题目本体（带 owner_id 条件，避免越权；调用方先删知识点关联） */
+    int deleteById(@Param("id") Long id, @Param("ownerId") Long ownerId);
+
     /** 插入题目-知识点关联 */
     int insertQuestionKp(@Param("questionId") Long questionId, @Param("kpId") Long kpId);
+
+    /** 我的题库分页：只查 owner_id = userId 的自建题 */
+    List<Question> selectMine(@Param("userId") Long userId,
+                              @Param("offset") int offset,
+                              @Param("size") int size);
+
+    /** 与 selectMine 同条件计数 */
+    long countMine(@Param("userId") Long userId);
 
     /** 分页查询：kpId 为空查全部；按知识点查时需 join question_kp */
     List<Question> selectPage(@Param("kpId") Long kpId, @Param("offset") int offset, @Param("size") int size);
@@ -54,22 +65,31 @@ public interface QuestionMapper {
         if (n <= 0) {
             return List.of();
         }
-        List<Question> picked = new ArrayList<>(selectRandomFromId(kpId, n));
+        List<Question> picked = new ArrayList<>(selectRandomFromId(kpId, userId, n));
         if (picked.size() < n) {
             List<Long> excludeIds = picked.stream().map(Question::getId).toList();
-            picked.addAll(selectRandomExcluding(kpId, excludeIds, n - picked.size()));
+            picked.addAll(selectRandomExcluding(kpId, userId, excludeIds, n - picked.size()));
         }
         return picked;
     }
 
-    /** 随机起点之后按主键顺序取 n 条 */
-    List<Question> selectRandomFromId(@Param("kpId") Long kpId, @Param("n") int n);
+    /** 随机起点之后按主键顺序取 n 条：userId 非空时额外包含该用户的自建题 */
+    List<Question> selectRandomFromId(@Param("kpId") Long kpId,
+                                      @Param("userId") Long userId,
+                                      @Param("n") int n);
 
-    /** 回绕补取：从头按 id 取 n 条，排除已抽中的题 */
+    /** 回绕补取：从头按 id 取 n 条，排除已抽中的题；可见范围同上 */
     List<Question> selectRandomExcluding(@Param("kpId") Long kpId,
+                                         @Param("userId") Long userId,
                                          @Param("excludeIds") List<Long> excludeIds,
                                          @Param("n") int n);
 
-    /** 错题重练：取该用户最近答错的题 */
+    /** 错题重练：取该用户最近答错的题（记录天然归属本人，额外过滤防越权） */
     List<Question> selectWrongQuestions(@Param("userId") Long userId, @Param("n") int n);
+
+    /**
+     * 管理端预热用：公共题（owner_id IS NULL）中还没有共享讲解缓存的题。
+     * 公共讲解统一用空 answer_hash，因此这里只判断该键是否存在。
+     */
+    List<Question> selectPublicWithoutExplanation(@Param("limit") int limit);
 }

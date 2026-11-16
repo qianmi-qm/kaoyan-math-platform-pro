@@ -6,6 +6,7 @@ import com.kaoyan.platform.ai.config.AiProperties;
 import com.kaoyan.platform.ai.entity.AiExplanation;
 import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.ai.support.AnswerFingerprint;
+import com.kaoyan.platform.ai.vo.PublicExplanationWarmupVO;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.support.CurrentUser;
 import com.kaoyan.platform.practice.entity.PracticeRecord;
@@ -43,6 +44,14 @@ public class AiExplanationService {
 
     private static final Logger log = LoggerFactory.getLogger(AiExplanationService.class);
     private static final String DONE = "[DONE]";
+    /**
+     * 公共题讲解与「谁答错了什么」无关，统一用空串作为共享缓存键（表默认值也是 ''）。
+     * 这样一道公共题只需要生成一次，所有用户都能免配额命中。
+     */
+    private static final String PUBLIC_ANSWER_HASH = "";
+    /** 预热单次最多 50 题、每题间隔 200ms，避免把上游限流打爆 */
+    private static final int WARMUP_MAX_LIMIT = 50;
+    private static final long WARMUP_SLEEP_MILLIS = 200L;
 
     private final PracticeRecordMapper practiceRecordMapper;
     private final QuestionMapper questionMapper;
@@ -101,7 +110,8 @@ public class AiExplanationService {
         }
     }
 
-    private void doStream(Long recordId, Long userId, SseEmitter emitter) {
+    /** 包可见：单测直接调用，避免依赖线程池调度带来的时序不确定 */
+    void doStream(Long recordId, Long userId, SseEmitter emitter) {
         try {
             PracticeRecord record = practiceRecordMapper.selectById(recordId);
             if (record == null || !record.getUserId().equals(userId)) {
@@ -114,7 +124,20 @@ public class AiExplanationService {
                 return;
             }
 
+            boolean publicQuestion = question.getOwnerId() == null;
+            boolean sharePublicCache = publicQuestion && properties.getPublicCache().isEnabled();
+            // 公共题先查共享缓存：命中就免费返回，公共题库固定 68 道，没必要让每个用户各调一次模型
+            if (sharePublicCache) {
+                String shared = aiExplanationMapper.selectPublicContent(
+                        question.getId(), PUBLIC_ANSWER_HASH);
+                if (StringUtils.hasText(shared)) {
+                    streamText(shared, emitter);
+                    return;
+                }
+            }
+
             String answerHash = AnswerFingerprint.hash(record.getSubmittedAnswer());
+            // 用户级缓存同样必须在扣配额之前查，否则「再看一遍」也会被扣次数
             AiExplanation cached = aiExplanationMapper.selectByUserQuestionAndAnswer(
                     userId, question.getId(), answerHash);
             if (cached != null && StringUtils.hasText(cached.getContent())) {
@@ -135,7 +158,7 @@ public class AiExplanationService {
                 return;
             }
             streamFromLlm(buildPrompt(record, question), fallback, record, question,
-                    answerHash, userId, pool, emitter);
+                    answerHash, userId, pool, sharePublicCache, emitter);
         } catch (BusinessException e) {
             // 全站额度耗尽等业务异常必须原样告知前端，不能被兜底文案覆盖成"暂时不可用"
             log.warn("AI 讲解被业务规则拦截: code={}, message={}", e.getErrorCode().getCode(), e.getMessage());
@@ -148,7 +171,8 @@ public class AiExplanationService {
 
     private void streamFromLlm(String prompt, String fallback, PracticeRecord record,
                                Question question, String answerHash, Long userId,
-                               AiQuotaService.Pool pool, SseEmitter emitter) {
+                               AiQuotaService.Pool pool, boolean sharePublicCache,
+                               SseEmitter emitter) {
         StringBuilder answer = new StringBuilder();
         AtomicBoolean finished = new AtomicBoolean(false);
         AtomicBoolean refunded = new AtomicBoolean(false);
@@ -179,7 +203,8 @@ public class AiExplanationService {
                         // 有的 OpenAI 兼容实现发完 [DONE] 不立刻断连接，主动收尾
                         if (finished.compareAndSet(false, true)) {
                             if (answer.length() > 0) {
-                                save(record, question, answerHash, answer.toString(), model);
+                                save(record, question, answerHash, answer.toString(), model,
+                                        sharePublicCache);
                                 quotaService.addTokens(userId, estimateTokens(prompt, answer.toString()));
                                 finish(emitter);
                             } else {
@@ -212,7 +237,8 @@ public class AiExplanationService {
                         return;
                     }
                     if (answer.length() > 0) {
-                        save(record, question, answerHash, answer.toString(), model);
+                        save(record, question, answerHash, answer.toString(), model,
+                                sharePublicCache);
                         quotaService.addTokens(userId, estimateTokens(prompt, answer.toString()));
                         finish(emitter);
                     } else {
@@ -236,6 +262,14 @@ public class AiExplanationService {
     }
 
     private String buildPrompt(PracticeRecord record, Question question) {
+        return buildPrompt(question, record.getSubmittedAnswer());
+    }
+
+    /**
+     * submittedAnswer 为 null 表示公共题共享讲解：内容不掺入某个用户的答案，
+     * 否则一份缓存只对答出那个错误答案的人有效，等于没缓存。
+     */
+    private String buildPrompt(Question question, String submittedAnswer) {
         StringBuilder kpNames = new StringBuilder();
         List<Long> kpIds = questionMapper.selectKpIds(question.getId());
         if (!kpIds.isEmpty()) {
@@ -251,7 +285,7 @@ public class AiExplanationService {
                 + "不要编造教材原文，不确定就明确说不确定。\n\n"
                 + "题目：" + question.getContent() + "\n"
                 + "选项：" + (question.getOptions() == null ? "无" : question.getOptions()) + "\n"
-                + "用户答案：" + (record.getSubmittedAnswer() == null ? "未记录" : record.getSubmittedAnswer()) + "\n"
+                + "用户答案：" + (submittedAnswer == null ? "未记录" : submittedAnswer) + "\n"
                 + "正确答案：" + question.getAnswer() + "\n"
                 + "参考解析：" + (question.getAnalysis() == null ? "无" : question.getAnalysis()) + "\n"
                 + "知识点：" + (kpNames.length() == 0 ? "未标注" : kpNames) + "\n";
@@ -267,7 +301,7 @@ public class AiExplanationService {
     }
 
     private void save(PracticeRecord record, Question question, String answerHash,
-                      String content, String model) {
+                      String content, String model, boolean sharePublicCache) {
         try {
             AiExplanation explanation = new AiExplanation();
             explanation.setUserId(record.getUserId());
@@ -279,6 +313,15 @@ public class AiExplanationService {
             aiExplanationMapper.upsert(explanation);
         } catch (Exception e) {
             log.warn("AI 讲解落库失败：{}", e.getMessage());
+        }
+        if (!sharePublicCache) {
+            return;
+        }
+        // 首次真实生成后回写共享缓存：之后所有人（包括没扣过配额的人）都免费命中
+        try {
+            aiExplanationMapper.upsertPublic(question.getId(), PUBLIC_ANSWER_HASH, content, model);
+        } catch (Exception e) {
+            log.warn("公共题讲解写入共享缓存失败：{}", e.getMessage());
         }
     }
 
@@ -328,6 +371,72 @@ public class AiExplanationService {
             // 客户端可能已断开
         } finally {
             emitter.complete();
+        }
+    }
+
+    /**
+     * 管理端预热：给「公共题中还没有共享讲解」的题批量生成。
+     *
+     * <p>顺序执行 + 每题 200ms，是刻意不用线程池：预热是低频运维动作，
+     * 并发只会把上游限流和账单打爆；单题失败只计数，不影响后续题目。
+     */
+    public PublicExplanationWarmupVO warmup(int limit) {
+        int safeLimit = Math.min(WARMUP_MAX_LIMIT, Math.max(1, limit));
+        List<Question> questions = questionMapper.selectPublicWithoutExplanation(safeLimit);
+        // 开关关闭或没配模型时不生成，直接告诉调用方整批跳过，便于运维判断
+        if (!properties.getPublicCache().isEnabled() || !properties.isEnabled()
+                || !StringUtils.hasText(properties.getBaseUrl())
+                || !StringUtils.hasText(properties.getApiKey())) {
+            return new PublicExplanationWarmupVO(0, questions.size(), 0);
+        }
+        int generated = 0;
+        int failed = 0;
+        for (int i = 0; i < questions.size(); i++) {
+            Question question = questions.get(i);
+            try {
+                String content = requestExplanation(question);
+                if (StringUtils.hasText(content)) {
+                    aiExplanationMapper.upsertPublic(question.getId(), PUBLIC_ANSWER_HASH,
+                            content, properties.getModel());
+                    generated++;
+                } else {
+                    failed++;
+                }
+            } catch (Exception e) {
+                failed++;
+                log.warn("公共题讲解预热失败 questionId={}: {}", question.getId(), e.getMessage());
+            }
+            // 最后一题后面不用再等
+            if (i < questions.size() - 1 && !sleepBetweenWarmup()) {
+                break;
+            }
+        }
+        return new PublicExplanationWarmupVO(generated, 0, failed);
+    }
+
+    /** 预热是同步阻塞调用：题库共享讲解不涉及用户答案，因此提示词不带 submittedAnswer */
+    private String requestExplanation(Question question) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("model", properties.getModel());
+        body.put("stream", false);
+        body.put("temperature", 0.3);
+        body.put("messages", List.of(Map.of("role", "user",
+                "content", buildPrompt(question, null))));
+        JsonNode response = aiChatClient.postJson(properties.getBaseUrl(), properties.getApiKey(),
+                body, Duration.ofSeconds(properties.getTimeoutSeconds()));
+        if (response == null) {
+            return null;
+        }
+        return response.path("choices").path(0).path("message").path("content").asText("").trim();
+    }
+
+    private boolean sleepBetweenWarmup() {
+        try {
+            Thread.sleep(WARMUP_SLEEP_MILLIS);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

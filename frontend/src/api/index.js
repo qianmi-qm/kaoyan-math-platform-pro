@@ -230,6 +230,18 @@ export default {  // v3 认证
   createQuestion: (payload) => http.post('/questions', payload),
   updateQuestion: (id, payload) => http.put(`/questions/${id}`, payload),
 
+  // 我的题库（私有，只返回当前用户自己的题）
+  extractQuestionDraft: (file) => {
+    // 与拍照搜题同一条链路：multipart 字段名固定 file，长任务单独放大超时
+    const form = new FormData()
+    form.append('file', file)
+    return http.post('/question-bank/extract', form, { timeout: 120000 })
+  },
+  createOwnQuestion: (payload) => http.post('/question-bank', payload),
+  myQuestions: (params) => http.get('/question-bank/mine', { params }),
+  updateOwnQuestion: (id, payload) => http.put(`/question-bank/${id}`, payload),
+  deleteOwnQuestion: (id) => http.delete(`/question-bank/${id}`),
+
   // L2 题库
   listQuestions: (params) => http.get('/questions', { params }).then(normalizeQuestionPage),
   importExcel: (formData) =>

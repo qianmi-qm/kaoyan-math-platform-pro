@@ -22,6 +22,21 @@
     WHERE user_id = #{userId} AND question_id = #{questionId} AND answer_hash = #{answerHash}
   </select>
 
+  <select id="selectPublicContent" resultType="string">
+    SELECT content
+    FROM ai_explanation_public
+    WHERE question_id = #{questionId} AND answer_hash = #{answerHash}
+  </select>
+
+  <insert id="upsertPublic">
+    INSERT INTO ai_explanation_public (question_id, answer_hash, content, model)
+    VALUES (#{questionId}, #{answerHash}, #{content}, #{model}) AS incoming
+    ON DUPLICATE KEY UPDATE
+      content = incoming.content,
+      model = incoming.model,
+      updated_at = CURRENT_TIMESTAMP
+  </insert>
+
   <insert id="upsert" parameterType="com.kaoyan.platform.ai.entity.AiExplanation">
     INSERT INTO ai_explanation (user_id, question_id, answer_hash, practice_record_id, content, model)
     VALUES (#{userId}, #{questionId}, #{answerHash}, #{practiceRecordId}, #{content}, #{model}) AS incoming

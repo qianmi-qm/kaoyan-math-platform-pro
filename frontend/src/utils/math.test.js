@@ -22,6 +22,17 @@ describe('renderMath', () => {
     expect(html).toContain('katex-display')
   })
 
+  it('AI 输出的 \\(...\\) 行内公式也能渲染', () => {
+    const html = renderMath('极限为 \\(\\frac{1}{2}\\)')
+    expect(html).toContain('katex')
+    expect(html).not.toContain('\\(')
+  })
+
+  it('AI 输出的 \\[...\\] 行间公式渲染为块级', () => {
+    const html = renderMath('\\[\n1-\\cos x=2\\sin^2\\frac{x}{2}.\n\\]')
+    expect(html).toContain('katex-display')
+  })
+
   it('非法公式不让整页崩掉', () => {
     expect(() => renderMath('$\\frac{1}{$')).not.toThrow()
   })

@@ -13,4 +13,14 @@ public interface AiExplanationMapper {
 
     /** 同一用户同一题同一答案只保留一份讲解 */
     int upsert(AiExplanation explanation);
+
+    /** 公共题共享讲解：题目 + 答案指纹唯一，所有用户命中同一份 */
+    String selectPublicContent(@Param("questionId") Long questionId,
+                               @Param("answerHash") String answerHash);
+
+    /** 写入/覆盖公共题共享讲解（预热与首次生成成功时共用） */
+    int upsertPublic(@Param("questionId") Long questionId,
+                     @Param("answerHash") String answerHash,
+                     @Param("content") String content,
+                     @Param("model") String model);
 }
