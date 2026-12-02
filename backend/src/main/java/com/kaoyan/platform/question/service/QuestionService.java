@@ -35,4 +35,7 @@ public interface QuestionService {
 
     /** 拍照搜题同类题：按知识点名找题，找不到则随机兜底 */
     java.util.List<QuestionVO> similar(java.util.List<String> kpNames, int limit);
+
+    /** 按给定 id 顺序返回题目（向量召回的命中结果需要保持相关性排序） */
+    java.util.List<QuestionVO> similarByIds(java.util.List<Long> questionIds);
 }

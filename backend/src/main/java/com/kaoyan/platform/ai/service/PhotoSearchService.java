@@ -3,6 +3,10 @@ package com.kaoyan.platform.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.config.AiProperties;
+import com.kaoyan.platform.ai.embedding.SimilarityHit;
+import com.kaoyan.platform.ai.embedding.SimilarityService;
+import com.kaoyan.platform.ai.support.ModelJsonRepair;
+import com.kaoyan.platform.ai.support.LatexNormalizer;
 import com.kaoyan.platform.ai.vo.PhotoSearchResult;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
@@ -21,11 +25,11 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 /**
- * 拍照搜题：图片校验 → 扣配额 → vision → JSON 解析 → 答案补算。
+ * 拍照搜题：图片校验 → 扣讲解配额 → vision → JSON 解析 → 答案补算。
  *
  * 关键约束：
  * - 图片只在内存里转 data URL，不落盘
- * - 配额在调模型前扣；失败退款
+ * - 消耗的是每周免费 + 卡密付费池（与 AI 讲解共用），失败退款
  * - 视觉模型只识别题干没给答案时，用文本模型补一次
  * - 历史保存不在这里：用户确认后由 PhotoHistoryService 落库
  */
@@ -42,14 +46,17 @@ public class PhotoSearchService {
     private final AiQuotaService quotaService;
     private final ObjectMapper objectMapper;
     private final AiChatClient aiChatClient;
+    private final SimilarityService similarityService;
     private final Semaphore searchPermits = new Semaphore(MAX_CONCURRENT_SEARCHES);
 
     public PhotoSearchService(AiProperties properties, AiQuotaService quotaService,
-                              ObjectMapper objectMapper, AiChatClient aiChatClient) {
+                              ObjectMapper objectMapper, AiChatClient aiChatClient,
+                              SimilarityService similarityService) {
         this.properties = properties;
         this.quotaService = quotaService;
         this.objectMapper = objectMapper;
         this.aiChatClient = aiChatClient;
+        this.similarityService = similarityService;
     }
 
     public PhotoSearchResult search(Long userId, MultipartFile file) {
@@ -71,13 +78,15 @@ public class PhotoSearchService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "仅支持 JPG / PNG / WebP 图片");
         }
 
-        String baseUrl = firstText(properties.getVisionBaseUrl(), properties.getBaseUrl());
-        String apiKey = firstText(properties.getVisionApiKey(), properties.getApiKey());
-        String model = firstText(properties.getVisionModel(), "gpt-4o-mini");
-        if (!properties.isVisionEnabled() || !StringUtils.hasText(apiKey)
-                || !StringUtils.hasText(baseUrl)) {
+        // 拍照搜题固定用 DeepSeek（vision-* 配置），不走智谱回退：
+        // 智谱 GLM-4V-Flash 只用于「我的题库」录入，两条链路模型独立
+        String baseUrl = properties.getVisionBaseUrl();
+        String apiKey = properties.getVisionApiKey();
+        String model = properties.getVisionModel();
+        if (!properties.isVisionEnabled() || !StringUtils.hasText(baseUrl)
+                || !StringUtils.hasText(apiKey) || !StringUtils.hasText(model)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
-                    "拍照搜题未配置视觉模型（请设置 AI_VISION_API_KEY / AI_VISION_BASE_URL）");
+                    "拍照搜题未配置视觉模型（请设置 AI_VISION_BASE_URL / AI_VISION_API_KEY / AI_VISION_MODEL）");
         }
 
         // 拿不到许可立刻失败，而不是让请求在 Tomcat 线程上排队等模型
@@ -86,8 +95,10 @@ public class PhotoSearchService {
                     "当前搜题人数较多，请稍后再试");
         }
         try {
-            AiQuotaService.Pool pool = quotaService.tryConsume(userId);
-            if (pool == null) {
+            // 拍照搜题是「解题」服务，消耗讲解配额（周免费 + 卡密付费池），
+            // 与「我的题库」的每日识图次数是两套口径，不要合并
+            AiQuotaService.QuotaTicket ticket = quotaService.tryConsume(userId);
+            if (ticket == null) {
                 throw new BusinessException(ErrorCode.QUOTA_EXHAUSTED,
                         "本周免费次数已用完，输入兑换码可继续使用");
             }
@@ -95,12 +106,12 @@ public class PhotoSearchService {
                 JsonNode response = callVision(baseUrl, apiKey, model, mime, bytes);
                 int tokens = response.path("usage").path("total_tokens").asInt(0);
                 quotaService.addTokens(userId, tokens);
-                return parse(response, model);
+                return markDuplicate(parse(response, model));
             } catch (BusinessException e) {
-                quotaService.refund(userId, pool);
+                quotaService.refund(userId, ticket);
                 throw e;
             } catch (Exception e) {
-                quotaService.refund(userId, pool);
+                quotaService.refund(userId, ticket);
                 log.warn("拍照搜题失败：{}", e.getMessage());
                 throw new BusinessException(ErrorCode.SYSTEM_ERROR, "拍照搜题失败，请稍后重试");
             }
@@ -116,7 +127,7 @@ public class PhotoSearchService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
         body.put("temperature", 0.1);
-        body.put("max_tokens", 4096);
+        body.put("max_tokens", properties.getVisionMaxTokens());
         body.put("messages", List.of(Map.of(
                 "role", "user",
                 "content", List.of(
@@ -135,8 +146,26 @@ public class PhotoSearchService {
         }
     }
 
-    private PhotoSearchResult parse(JsonNode response, String model) throws Exception {
-        JsonNode choices = response.path("choices");
+    /**
+     * 识别成功后做一次向量查重：命中题库就顺手告诉用户"这题题库里有"。
+     *
+     * <p>本版不改扣费语义：识图已按次扣过，命中与否不影响本次结果；
+     * 是否"命中即退款"留给产品决定，代码不替它做选择。
+     * 向量未启用或调用失败时 findDuplicate 返回空，这里静默跳过。
+     */
+    private PhotoSearchResult markDuplicate(PhotoSearchResult result) {
+        try {
+            similarityService.findDuplicate(result.getContent()).ifPresent(hit -> {
+                result.setMatchedQuestionId(hit.questionId());
+                result.setMatchScore(hit.score());
+            });
+        } catch (Exception e) {
+            log.warn("拍照查重失败，忽略命中标记：{}", e.getMessage());
+        }
+        return result;
+    }
+
+    private PhotoSearchResult parse(JsonNode response, String model) throws Exception {        JsonNode choices = response.path("choices");
         if (!choices.isArray() || choices.isEmpty()) {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "视觉模型没有返回结果");
         }
@@ -145,7 +174,7 @@ public class PhotoSearchService {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR,
                     "模型没有返回识别内容，请重拍或稍后重试");
         }
-        String json = stripFence(content);
+        String json = ModelJsonRepair.repair(stripFence(content));
         JsonNode node;
         try {
             node = objectMapper.readTree(json);
@@ -162,7 +191,7 @@ public class PhotoSearchService {
                     .model(model)
                     .build();
         }
-        String recognizedContent = node.path("content").asText("").trim();
+        String recognizedContent = LatexNormalizer.wrapBareTail(node.path("content").asText("").trim());
         boolean recognized = node.path("recognized").asBoolean(true)
                 && StringUtils.hasText(recognizedContent);
         if (!recognized) {
@@ -291,7 +320,8 @@ public class PhotoSearchService {
                 2. 看不清的符号/上下标写入 warnings，不要编造。
                 3. 选择题 options 保留选项；填空题/大题 options 为空数组。
                 4. 解析要适合考研学生，步骤简洁但完整。
-                5. 所有数学公式用 LaTeX，行内 $...$。
+                5. 数学表达式必须用 $...$ 包裹，例如 $\\lim_{n\\to\\infty}$、$\\frac{1}{n^2}$；
+                   没有 $ 包裹的公式前端无法渲染，会以源码形式显示，视为错误输出。
                 """;
     }
 }

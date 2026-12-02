@@ -61,6 +61,13 @@ app:
       enabled: ${REPORT_CACHE_ENABLED:true}
       # 25 小时，避免跨天前失效；实际写入时再加随机抖动
       ttl-seconds: 90000
+  mcp:
+    # 只读 MCP 端点：关闭时 /api/mcp 不注册（404），不影响任何现有接口
+    enabled: ${MCP_ENABLED:false}
+    rate-limit-per-minute: ${MCP_RATE_LIMIT_PER_MINUTE:30}
+    server-name: kaoyan-math-platform
+    server-version: 1.0.0
+    review-plan-limit: ${MCP_REVIEW_PLAN_LIMIT:20}
   ai:
     enabled: ${AI_ENABLED:true}
     base-url: ${AI_BASE_URL:https://api.deepseek.com/v1}
@@ -73,15 +80,39 @@ app:
     free-quota-per-week: ${AI_FREE_QUOTA_PER_WEEK:10}
     # 全站每日 AI 调用上限（所有用户合计），防止脚本刷爆 API 账单；0 表示不限制
     global-daily-limit: ${AI_GLOBAL_DAILY_LIMIT:300}
+    # 拍照识图每日上限（单用户、自然日），独立于每周讲解配额；0 表示不限制
+    photo-daily-limit: ${AI_PHOTO_DAILY_LIMIT:25}
     vision-enabled: ${AI_VISION_ENABLED:true}
     vision-base-url: ${AI_VISION_BASE_URL:https://api.openai.com/v1}
     vision-api-key: ${AI_VISION_API_KEY:}
     vision-model: ${AI_VISION_MODEL:glm-4v-flash}
     vision-timeout-seconds: ${AI_VISION_TIMEOUT_SECONDS:90}
     vision-max-image-mb: ${AI_VISION_MAX_IMAGE_MB:8}
+    # 拍照搜题（DeepSeek）输出上限。DeepSeek 是推理模型，
+    # reasoning 和 content 共用 max_tokens，1024 会被推理吃光导致 content 为空
+    vision-max-tokens: ${AI_VISION_MAX_TOKENS:4096}
+    # 智谱 GLM-4V 限制 ≤1024
+    zhipu-max-tokens: ${ZHIPU_MAX_TOKENS:1024}
     # 图片识别优先走智谱 GLM-4V-Flash；ZHIPU_API_KEY 为空时回退到上面的 vision-* 配置
     zhipu-api-key: ${ZHIPU_API_KEY:}
     zhipu-base-url: ${ZHIPU_BASE_URL:https://open.bigmodel.cn/api/paas/v4}
+    # 智谱视觉模型（我的题库录入用）；vision-model 是拍照搜题用的 DeepSeek 模型
+    zhipu-vision-model: ${ZHIPU_VISION_MODEL:glm-4v-flash}
     # 公共题讲解共享缓存：命中即免费返回，不扣用户次数
     public-cache:
       enabled: ${AI_PUBLIC_CACHE_ENABLED:true}
+    # 题目向量召回：关闭时相似题退回原随机逻辑，拍照查重不标记命中
+    embedding:
+      enabled: ${AI_EMBEDDING_ENABLED:false}
+      # 为空时分别回退到上面的 zhipu-base-url / zhipu-api-key
+      base-url: ${AI_EMBEDDING_BASE_URL:}
+      api-key: ${AI_EMBEDDING_API_KEY:}
+      model: ${AI_EMBEDDING_MODEL:embedding-3}
+      # 智谱默认 2048，必须显式传 dimensions；改动后需重建索引
+      dim: ${AI_EMBEDDING_DIM:1024}
+      top-k: ${AI_EMBEDDING_TOP_K:5}
+      min-score: ${AI_EMBEDDING_MIN_SCORE:0.62}
+      # 拍照查重单独用更高阈值：误报"题库里有"比漏报更伤信任
+      duplicate-min-score: ${AI_EMBEDDING_DUPLICATE_MIN_SCORE:0.75}
+      batch-size: ${AI_EMBEDDING_BATCH_SIZE:16}
+      timeout-seconds: ${AI_EMBEDDING_TIMEOUT_SECONDS:15}

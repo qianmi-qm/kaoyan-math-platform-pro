@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.embedding.EmbeddingIndexService;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.question.dto.QuestionCreateDTO;
@@ -47,12 +48,15 @@ class QuestionServiceImplTest {
     private QuestionMapper questionMapper;
     @Mock
     private KnowledgePointMapper knowledgePointMapper;
+    @Mock
+    private EmbeddingIndexService embeddingIndexService;
 
     private QuestionServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new QuestionServiceImpl(questionMapper, knowledgePointMapper, new ObjectMapper());
+        service = new QuestionServiceImpl(questionMapper, knowledgePointMapper,
+                new ObjectMapper(), embeddingIndexService);
     }
 
     private QuestionCreateDTO dto(String content, String options, List<Long> kpIds) {

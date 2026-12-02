@@ -30,6 +30,13 @@ public class AiProperties {
     private String visionModel = "glm-4v-flash";
     private int visionTimeoutSeconds = 90;
     private int visionMaxImageMb = 8;
+    /**
+     * 拍照搜题（DeepSeek）单次输出上限。
+     * 复杂题（手写 + 多行公式）1024 会被截断到 content 为空，必须给足。
+     */
+    private int visionMaxTokens = 4096;
+    /** 智谱 GLM-4V 限制 max_tokens ≤ 1024，单独配置避免把 DS 的上限带过去 */
+    private int zhipuMaxTokens = 1024;
 
     /**
      * 智谱视觉专用 provider：只用于图片识别（题干转写），文字讲解仍走 base-url。
@@ -37,12 +44,48 @@ public class AiProperties {
      */
     private String zhipuApiKey = "";
     private String zhipuBaseUrl = "https://open.bigmodel.cn/api/paas/v4";
+    /**
+     * 智谱视觉模型名。与 vision-model 分开配置：
+     * 拍照搜题走 DeepSeek（vision-model），题库录入走智谱（本字段），
+     * 共用一个字段会导致其中一边拿到对方的模型名而 400。
+     */
+    private String zhipuVisionModel = "glm-4v-flash";
 
     /** 公共题讲解共享缓存开关；关闭后公共题和自建题一样每次按用户缓存/扣配额 */
     private PublicCache publicCache = new PublicCache();
 
+    /** 题目向量召回；关闭时相似题退回原随机取题，拍照查重不标记命中 */
+    private Embedding embedding = new Embedding();
+
     @Data
     public static class PublicCache {
         private boolean enabled = true;
+    }
+
+    @Data
+    public static class Embedding {
+        private boolean enabled = false;
+        /** 为空时回退到 zhipu-base-url */
+        private String baseUrl = "";
+        /** 为空时回退到 zhipu-api-key */
+        private String apiKey = "";
+        private String model = "embedding-3";
+        /**
+         * 智谱 embedding-3 默认 2048 维，必须显式传 dimensions 才能拿到 1024。
+         * 存进去和查出来必须同维，否则点积会错位。
+         */
+        private int dim = 1024;
+        private int topK = 5;
+        /** 相似题推荐的准入分数 */
+        private double minScore = 0.62;
+        /**
+         * 拍照查重的准入分数，比推荐阈值高：
+         * 查重会告诉用户"这题题库里有"，误报的成本比漏报高，
+         * 宁可漏判也不能把不同题说成同一道。
+         */
+        private double duplicateMinScore = 0.75;
+        /** 单批最多 16 条，和接口限制对齐 */
+        private int batchSize = 16;
+        private int timeoutSeconds = 15;
     }
 }

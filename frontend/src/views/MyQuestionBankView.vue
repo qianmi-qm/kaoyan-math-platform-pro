@@ -43,9 +43,16 @@ const listLoading = ref(false)
 const listError = ref('')
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
-const quotaEmpty = computed(() => {
+const photoEmpty = computed(() => {
   if (!quota.value) return false
-  return (quota.value.remaining || 0) + (quota.value.bonusRemaining || 0) <= 0
+  return (quota.value.photoRemaining || 0) <= 0
+})
+
+// 编辑框里显示的是 LaTeX 源码，光看源码容易误以为"乱码"，这里给一个实时渲染预览
+const contentPreview = computed(() => {
+  const text = (form.content || '').trim()
+  if (!text || !text.includes('$')) return ''
+  return renderMath(text)
 })
 
 // 题型切回单选时补齐两个空选项，避免用户看到"只有一个输入框"却不知道要自己加
@@ -320,8 +327,8 @@ onBeforeUnmount(() => {
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <div v-if="quota" class="chip bg-white text-slate-500 ring-1 ring-slate-200">
-          <span class="mr-1 h-1.5 w-1.5 rounded-full" :class="quotaEmpty ? 'bg-rose-500' : 'bg-emerald-500'"></span>
-          本周免费 {{ quota.remaining }} 次<template v-if="quota.bonusRemaining > 0"> · 已购 {{ quota.bonusRemaining }} 次</template>
+          <span class="mr-1 h-1.5 w-1.5 rounded-full" :class="photoEmpty ? 'bg-rose-500' : 'bg-emerald-500'"></span>
+          今日识图 {{ quota.photoRemaining }}/{{ quota.photoLimit }} 次
         </div>
         <span class="chip bg-white text-slate-500 ring-1 ring-slate-200">共 {{ total }} 题</span>
       </div>
@@ -416,6 +423,10 @@ onBeforeUnmount(() => {
         <span class="mb-1.5 block text-xs font-medium text-slate-500">题干</span>
         <textarea v-model="form.content" rows="4" class="input-field resize-y" placeholder="支持 LaTeX，例如 $\\lim_{x\\to 0}\\frac{\\sin x}{x}$"></textarea>
       </label>
+      <div v-if="contentPreview" class="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+        <div class="mb-1 text-[10px] text-slate-400">公式预览（保存后按此显示）</div>
+        <div class="text-sm leading-6 text-slate-800" v-html="contentPreview"></div>
+      </div>
 
       <div v-if="form.type === 1" class="space-y-2">
         <div class="flex items-center justify-between">

@@ -23,4 +23,8 @@ public class PhotoSearchResult {
     private String model;
     private Long recordId;
     private boolean favorite;
+    /** 向量查重命中的题库题目 id；未启用向量或未命中时为 null */
+    private Long matchedQuestionId;
+    /** 命中题目的综合相似度，未命中为 null */
+    private Double matchScore;
 }

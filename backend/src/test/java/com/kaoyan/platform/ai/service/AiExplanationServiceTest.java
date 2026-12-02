@@ -151,4 +151,64 @@ class AiExplanationServiceTest {
         assertEquals(1, result.getSkipped());
         verify(aiChatClient, never()).postJson(anyString(), anyString(), any(), any());
     }
+
+    @Test
+    @DisplayName("公共题正在被别人生成：后到者等待共享缓存后免费返回，不扣配额")
+    void publicQuestionWaitsForConcurrentGeneration() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(null));
+        // 首次查询还没有共享讲解，轮询等待后命中别人刚写入的结果
+        when(aiExplanationMapper.selectPublicContent(QUESTION_ID, ""))
+                .thenReturn(null)
+                .thenReturn("别人生成的讲解");
+        when(quotaService.tryAcquirePublicExplainLock(QUESTION_ID)).thenReturn(null);
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService, never()).tryConsume(anyLong());
+        verify(quotaService, never()).refund(anyLong(), any());
+        verify(quotaService, never()).releasePublicExplainLock(anyLong(), anyString());
+        verify(aiExplanationMapper, never()).upsert(any());
+    }
+
+    @Test
+    @DisplayName("个人题重复请求：拿不到锁直接拒绝，不扣配额")
+    void privateQuestionRejectedWhenLocked() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(USER_ID));
+        when(quotaService.tryAcquireExplainLock(USER_ID, RECORD_ID)).thenReturn(null);
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService, never()).tryConsume(anyLong());
+    }
+
+    @Test
+    @DisplayName("配额不足提前返回时：立即释放已获取的去重锁")
+    void releasesLockWhenQuotaExhausted() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(USER_ID));
+        when(quotaService.tryAcquireExplainLock(USER_ID, RECORD_ID)).thenReturn("tok-1");
+        when(quotaService.tryConsume(USER_ID)).thenReturn(null);
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService).releaseExplainLock(USER_ID, RECORD_ID, "tok-1");
+    }
+
+    @Test
+    @DisplayName("抢到公共题锁后二次查缓存命中：不扣配额且立即放锁")
+    void doubleCheckPublicCacheReleasesLockWithoutConsumingQuota() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(null));
+        when(aiExplanationMapper.selectPublicContent(QUESTION_ID, ""))
+                .thenReturn(null)
+                .thenReturn("刚写入的共享讲解");
+        when(quotaService.tryAcquirePublicExplainLock(QUESTION_ID)).thenReturn("pub-tok");
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService, never()).tryConsume(anyLong());
+        verify(quotaService).releasePublicExplainLock(QUESTION_ID, "pub-tok");
+    }
 }

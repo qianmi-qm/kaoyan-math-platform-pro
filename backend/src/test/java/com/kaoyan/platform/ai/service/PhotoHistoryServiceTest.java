@@ -3,10 +3,13 @@ package com.kaoyan.platform.ai.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.embedding.SimilarityService;
 import com.kaoyan.platform.ai.entity.PhotoSearchRecord;
 import com.kaoyan.platform.ai.mapper.PhotoSearchRecordMapper;
 import com.kaoyan.platform.common.exception.BusinessException;
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -27,12 +31,18 @@ class PhotoHistoryServiceTest {
     private PhotoSearchRecordMapper mapper;
     @Mock
     private QuestionService questionService;
+    @Mock
+    private SimilarityService similarityService;
 
     private PhotoHistoryService service;
 
     @BeforeEach
     void setUp() {
-        service = new PhotoHistoryService(mapper, questionService, new ObjectMapper());
+        service = new PhotoHistoryService(mapper, questionService, new ObjectMapper(),
+                similarityService);
+        // 默认走"向量无命中"分支，保证不改变原有用例的语义
+        Mockito.lenient().when(similarityService.recallByText(anyString(), anyInt()))
+                .thenReturn(List.of());
     }
 
     @Test

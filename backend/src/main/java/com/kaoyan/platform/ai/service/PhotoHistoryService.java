@@ -3,6 +3,8 @@ package com.kaoyan.platform.ai.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.dto.PhotoSearchSaveRequest;
+import com.kaoyan.platform.ai.embedding.SimilarityHit;
+import com.kaoyan.platform.ai.embedding.SimilarityService;
 import com.kaoyan.platform.ai.entity.PhotoSearchRecord;
 import com.kaoyan.platform.ai.mapper.PhotoSearchRecordMapper;
 import com.kaoyan.platform.ai.vo.PhotoSearchRecordVO;
@@ -23,12 +25,14 @@ public class PhotoHistoryService {
     private final PhotoSearchRecordMapper mapper;
     private final QuestionService questionService;
     private final ObjectMapper objectMapper;
+    private final SimilarityService similarityService;
 
     public PhotoHistoryService(PhotoSearchRecordMapper mapper, QuestionService questionService,
-                               ObjectMapper objectMapper) {
+                               ObjectMapper objectMapper, SimilarityService similarityService) {
         this.mapper = mapper;
         this.questionService = questionService;
         this.objectMapper = objectMapper;
+        this.similarityService = similarityService;
     }
 
     public PageVO<PhotoSearchRecordVO> list(Long userId, Boolean favorite, int page, int size) {        int safePage = Math.max(1, page);
@@ -76,8 +80,20 @@ public class PhotoHistoryService {
         return toVO(require(userId, record.getId()));
     }
 
+    /**
+     * 同类题：优先走向量召回（按题干语义），未启用或没有命中时
+     * 退回原来的"按知识点名随机取题"，保证开关关闭时行为与改造前一致。
+     */
     public List<QuestionVO> similar(Long userId, Long id, int limit) {
         PhotoSearchRecord record = require(userId, id);
+        List<SimilarityHit> hits = similarityService.recallByText(record.getContent(), limit);
+        if (!hits.isEmpty()) {
+            List<QuestionVO> vectorResult = questionService.similarByIds(
+                    hits.stream().map(SimilarityHit::questionId).toList());
+            if (!vectorResult.isEmpty()) {
+                return vectorResult;
+            }
+        }
         return questionService.similar(readList(record.getKnowledgePointsJson()), limit);
     }
 

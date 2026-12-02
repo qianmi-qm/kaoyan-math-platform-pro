@@ -1,11 +1,17 @@
 package com.kaoyan.platform.ai.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.config.AiProperties;
 import com.kaoyan.platform.common.exception.BusinessException;
+import com.kaoyan.platform.common.result.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,6 +27,8 @@ class PhotoSearchServiceTest {
     private AiQuotaService quotaService;
     @Mock
     private AiChatClient aiChatClient;
+    @Mock
+    private com.kaoyan.platform.ai.embedding.SimilarityService similarityService;
 
     private PhotoSearchService service;
     private AiProperties properties;
@@ -31,7 +39,7 @@ class PhotoSearchServiceTest {
         properties.setVisionApiKey("");
         properties.setVisionBaseUrl("https://api.example.com/v1");
         service = new PhotoSearchService(properties, quotaService,
-                new ObjectMapper(), aiChatClient);
+                new ObjectMapper(), aiChatClient, similarityService);
     }
 
     @Test
@@ -60,5 +68,21 @@ class PhotoSearchServiceTest {
                 () -> service.search(1L, file));
         org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("视觉模型"));
         verifyNoInteractions(quotaService);
+    }
+
+    @Test
+    @DisplayName("拍照搜题：周免费与卡密都用完时拒绝，不调视觉模型")
+    void rejectsWhenQuotaExhausted() {
+        properties.setVisionApiKey("test-key");
+        properties.setVisionModel("deepseek-flash");
+        byte[] png = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, 0, 0, 0};
+        MockMultipartFile file = new MockMultipartFile("file", "q.png", "image/png", png);
+        when(quotaService.tryConsume(1L)).thenReturn(null);
+
+        BusinessException e = assertThrows(BusinessException.class, () -> service.search(1L, file));
+
+        assertEquals(ErrorCode.QUOTA_EXHAUSTED, e.getErrorCode());
+        // 配额耗尽后不能真的发起模型请求
+        verify(aiChatClient, never()).postJson(any(), any(), any(), any());
     }
 }

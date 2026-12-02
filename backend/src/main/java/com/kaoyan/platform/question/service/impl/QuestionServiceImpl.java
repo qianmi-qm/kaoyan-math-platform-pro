@@ -5,6 +5,7 @@ import com.alibaba.excel.context.AnalysisContext;
 import com.alibaba.excel.event.AnalysisEventListener;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.embedding.EmbeddingIndexService;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.common.result.PageVO;
@@ -33,6 +34,8 @@ import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -41,13 +44,34 @@ public class QuestionServiceImpl implements QuestionService {
     private final QuestionMapper questionMapper;
     private final KnowledgePointMapper knowledgePointMapper;
     private final ObjectMapper objectMapper;
+    private final EmbeddingIndexService embeddingIndexService;
 
     public QuestionServiceImpl(QuestionMapper questionMapper,
                                KnowledgePointMapper knowledgePointMapper,
-                               ObjectMapper objectMapper) {
+                               ObjectMapper objectMapper,
+                               EmbeddingIndexService embeddingIndexService) {
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
         this.objectMapper = objectMapper;
+        this.embeddingIndexService = embeddingIndexService;
+    }
+
+    /**
+     * 向量索引必须在事务提交后再更新：
+     * 异步线程拿的是另一个连接，事务未提交时它读不到新题目，
+     * 会把"查不到题目"误判成"题目已删除"，进而把索引删掉。
+     */
+    private void indexAfterCommit(Long questionId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    embeddingIndexService.indexAsync(questionId);
+                }
+            });
+        } else {
+            embeddingIndexService.indexAsync(questionId);
+        }
     }
 
     @Override
@@ -74,6 +98,7 @@ public class QuestionServiceImpl implements QuestionService {
         for (Long kpId : kpIds) {
             questionMapper.insertQuestionKp(question.getId(), kpId);
         }
+        indexAfterCommit(question.getId());
         return toVO(question, true);
     }
 
@@ -111,6 +136,7 @@ public class QuestionServiceImpl implements QuestionService {
         for (Long kpId : kpIds) {
             questionMapper.insertQuestionKp(id, kpId);
         }
+        indexAfterCommit(id);
         return detail(id);
     }
 
@@ -196,6 +222,10 @@ public class QuestionServiceImpl implements QuestionService {
         questionMapper.insert(question);
         for (Long kpId : resolveKpIds(row.getKpNames())) {
             questionMapper.insertQuestionKp(question.getId(), kpId);
+        }
+        // 只有公共题进共享向量索引；个人题不索引，避免出现在别人的相似题里
+        if (ownerId == null) {
+            indexAfterCommit(question.getId());
         }
         result.setImported(result.getImported() + 1);
     }
@@ -283,6 +313,26 @@ public class QuestionServiceImpl implements QuestionService {
             picked = questionMapper.selectRandomByKp(null, null, safeLimit);
         }
         return picked.stream().map(q -> toVO(q, false)).toList();
+    }
+
+    @Override
+    public List<QuestionVO> similarByIds(List<Long> questionIds) {
+        if (questionIds == null || questionIds.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Question> byId = new HashMap<>();
+        for (Question question : questionMapper.selectByIds(questionIds)) {
+            byId.put(question.getId(), question);
+        }
+        List<QuestionVO> result = new ArrayList<>(questionIds.size());
+        // 按入参顺序输出：调用方（向量召回）已经按相关性排好序，这里不能再被打乱
+        for (Long id : questionIds) {
+            Question question = byId.get(id);
+            if (question != null) {
+                result.add(toVO(question, false));
+            }
+        }
+        return result;
     }
 
     /**

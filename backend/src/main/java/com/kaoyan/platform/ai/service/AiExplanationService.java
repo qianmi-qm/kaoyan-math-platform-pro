@@ -49,6 +49,9 @@ public class AiExplanationService {
      * 这样一道公共题只需要生成一次，所有用户都能免配额命中。
      */
     private static final String PUBLIC_ANSWER_HASH = "";
+    /** 公共题被别人占着生成时，最多等 5 秒、200ms 轮询一次，避免占着线程池干等 */
+    private static final long PUBLIC_EXPLAIN_WAIT_MILLIS = 5_000L;
+    private static final long PUBLIC_EXPLAIN_POLL_MILLIS = 200L;
     /** 预热单次最多 50 题、每题间隔 200ms，避免把上游限流打爆 */
     private static final int WARMUP_MAX_LIMIT = 50;
     private static final long WARMUP_SLEEP_MILLIS = 200L;
@@ -112,6 +115,7 @@ public class AiExplanationService {
 
     /** 包可见：单测直接调用，避免依赖线程池调度带来的时序不确定 */
     void doStream(Long recordId, Long userId, SseEmitter emitter) {
+        Runnable releaseLock = () -> {};
         try {
             PracticeRecord record = practiceRecordMapper.selectById(recordId);
             if (record == null || !record.getUserId().equals(userId)) {
@@ -126,7 +130,7 @@ public class AiExplanationService {
 
             boolean publicQuestion = question.getOwnerId() == null;
             boolean sharePublicCache = publicQuestion && properties.getPublicCache().isEnabled();
-            // 公共题先查共享缓存：命中就免费返回，公共题库固定 68 道，没必要让每个用户各调一次模型
+            // 公共题先查共享缓存：命中就免费返回，公共题库共享讲解没必要让每个用户各调一次模型
             if (sharePublicCache) {
                 String shared = aiExplanationMapper.selectPublicContent(
                         question.getId(), PUBLIC_ANSWER_HASH);
@@ -152,18 +156,71 @@ public class AiExplanationService {
                 streamText(fallback, emitter);
                 return;
             }
-            AiQuotaService.Pool pool = quotaService.tryConsume(userId);
-            if (pool == null) {
+            // 去重：公共题的共享讲解与用户无关，按题目加锁；个人题按「用户 + 做题记录」加锁。
+            // 都放在缓存判定之后，命中缓存仍然免费返回。
+            final String lockToken;
+            if (sharePublicCache) {
+                lockToken = quotaService.tryAcquirePublicExplainLock(question.getId());
+                if (lockToken == null) {
+                    // 别人正在生成：等共享缓存出现就直接免费用，等不到再诚实失败
+                    String shared = waitForPublicExplanation(question.getId());
+                    if (StringUtils.hasText(shared)) {
+                        streamText(shared, emitter);
+                        return;
+                    }
+                    sendError(emitter, "这道题的讲解正在生成中，请稍候");
+                    return;
+                }
+            } else {
+                lockToken = quotaService.tryAcquireExplainLock(userId, recordId);
+                if (lockToken == null) {
+                    sendError(emitter, "这条讲解正在生成中，请稍候");
+                    return;
+                }
+            }
+            AtomicBoolean lockReleased = new AtomicBoolean(false);
+            final Runnable acquiredRelease = () -> {
+                if (lockReleased.compareAndSet(false, true)) {
+                    if (sharePublicCache) {
+                        quotaService.releasePublicExplainLock(question.getId(), lockToken);
+                    } else {
+                        quotaService.releaseExplainLock(userId, recordId, lockToken);
+                    }
+                }
+            };
+            releaseLock = acquiredRelease;
+            emitter.onCompletion(acquiredRelease);
+
+            // Double-Check：拿到公共题锁后再查一次共享缓存，防止前一个请求刚写库放锁导致的重复调用
+            if (sharePublicCache) {
+                String shared = aiExplanationMapper.selectPublicContent(
+                        question.getId(), PUBLIC_ANSWER_HASH);
+                if (StringUtils.hasText(shared)) {
+                    acquiredRelease.run();
+                    streamText(shared, emitter);
+                    return;
+                }
+            }
+
+            AiQuotaService.QuotaTicket ticket = quotaService.tryConsume(userId);
+            if (ticket == null) {
+                acquiredRelease.run();
                 sendError(emitter, "本周免费次数已用完，输入兑换码可继续使用");
                 return;
             }
-            streamFromLlm(buildPrompt(record, question), fallback, record, question,
-                    answerHash, userId, pool, sharePublicCache, emitter);
+            // 公共题共享讲解不掺入单个用户的错误答案，避免污染全站缓存
+            String prompt = sharePublicCache
+                    ? buildPrompt(question, null)
+                    : buildPrompt(record, question);
+            streamFromLlm(prompt, fallback, record, question,
+                    answerHash, userId, ticket, sharePublicCache, acquiredRelease, emitter);
         } catch (BusinessException e) {
+            releaseLock.run();
             // 全站额度耗尽等业务异常必须原样告知前端，不能被兜底文案覆盖成"暂时不可用"
             log.warn("AI 讲解被业务规则拦截: code={}, message={}", e.getErrorCode().getCode(), e.getMessage());
             sendError(emitter, e.getMessage());
         } catch (Exception e) {
+            releaseLock.run();
             log.error("AI 讲解失败", e);
             sendError(emitter, "AI 讲解暂时不可用");
         }
@@ -171,8 +228,8 @@ public class AiExplanationService {
 
     private void streamFromLlm(String prompt, String fallback, PracticeRecord record,
                                Question question, String answerHash, Long userId,
-                               AiQuotaService.Pool pool, boolean sharePublicCache,
-                               SseEmitter emitter) {
+                               AiQuotaService.QuotaTicket ticket, boolean sharePublicCache,
+                               Runnable releaseLock, SseEmitter emitter) {
         StringBuilder answer = new StringBuilder();
         AtomicBoolean finished = new AtomicBoolean(false);
         AtomicBoolean refunded = new AtomicBoolean(false);
@@ -183,6 +240,22 @@ public class AiExplanationService {
         body.put("stream", true);
         body.put("temperature", 0.3);
         body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
+
+        Runnable completeSuccessOrEmpty = () -> {
+            try {
+                if (answer.length() > 0) {
+                    String content = answer.toString();
+                    save(record, question, answerHash, content, model, sharePublicCache);
+                    quotaService.addTokens(userId, ticket.weekStart(), estimateTokens(prompt, content));
+                    finish(emitter);
+                } else {
+                    refundQuota(userId, ticket, refunded);
+                    streamText(fallback, emitter);
+                }
+            } finally {
+                releaseLock.run();
+            }
+        };
 
         Disposable subscription = aiChatClient
                 .webClient(properties.getBaseUrl(), properties.getApiKey())
@@ -202,15 +275,7 @@ public class AiExplanationService {
                     if (DONE.equals(data.trim())) {
                         // 有的 OpenAI 兼容实现发完 [DONE] 不立刻断连接，主动收尾
                         if (finished.compareAndSet(false, true)) {
-                            if (answer.length() > 0) {
-                                save(record, question, answerHash, answer.toString(), model,
-                                        sharePublicCache);
-                                quotaService.addTokens(userId, estimateTokens(prompt, answer.toString()));
-                                finish(emitter);
-                            } else {
-                                refundQuota(userId, pool, refunded);
-                                streamText(fallback, emitter);
-                            }
+                            completeSuccessOrEmpty.run();
                         }
                         return;
                     }
@@ -225,30 +290,41 @@ public class AiExplanationService {
                         return;
                     }
                     log.warn("LLM 流式调用失败：{}", error.getMessage());
-                    if (answer.length() == 0) {
-                        refundQuota(userId, pool, refunded);
-                        streamText(fallback, emitter);
-                    } else {
-                        send(emitter, "\n\n（AI 中断，先看参考解析）\n" + fallback);
-                        finish(emitter);
+                    try {
+                        if (answer.length() == 0) {
+                            refundQuota(userId, ticket, refunded);
+                            streamText(fallback, emitter);
+                        } else {
+                            // 已输出部分内容：上游 token 已计费，补记消耗但不污染缓存，末尾附参考解析兜底
+                            quotaService.addTokens(userId, ticket.weekStart(),
+                                    estimateTokens(prompt, answer.toString()));
+                            send(emitter, "\n\n（AI 中断，先看参考解析）\n" + fallback);
+                            finish(emitter);
+                        }
+                    } finally {
+                        releaseLock.run();
                     }
                 }, () -> {
                     if (!finished.compareAndSet(false, true)) {
                         return;
                     }
-                    if (answer.length() > 0) {
-                        save(record, question, answerHash, answer.toString(), model,
-                                sharePublicCache);
-                        quotaService.addTokens(userId, estimateTokens(prompt, answer.toString()));
-                        finish(emitter);
-                    } else {
-                        refundQuota(userId, pool, refunded);
-                        streamText(fallback, emitter);
-                    }
+                    completeSuccessOrEmpty.run();
                 });
 
-        emitter.onCompletion(subscription::dispose);
-        emitter.onTimeout(subscription::dispose);
+        // SseEmitter.onCompletion/onTimeout 为覆盖式回调，必须把取消订阅与释放锁合并在同一个幂等清理中
+        Runnable cleanup = () -> {
+            subscription.dispose();
+            releaseLock.run();
+        };
+        emitter.onCompletion(cleanup);
+        emitter.onTimeout(() -> {
+            cleanup.run();
+            emitter.complete();
+        });
+        emitter.onError(error -> {
+            cleanup.run();
+            emitter.complete();
+        });
     }
 
     private String extractDelta(String data) {
@@ -325,14 +401,33 @@ public class AiExplanationService {
         }
     }
 
-    private void refundQuota(Long userId, AiQuotaService.Pool pool, AtomicBoolean refunded) {
+    private void refundQuota(Long userId, AiQuotaService.QuotaTicket ticket,
+                             AtomicBoolean refunded) {
         if (refunded.compareAndSet(false, true)) {
-            quotaService.refund(userId, pool);
+            quotaService.refund(userId, ticket);
         }
     }
 
     private int estimateTokens(String prompt, String answer) {
         return Math.max(1, (prompt.length() + answer.length()) / 4);
+    }
+
+    /** 公共题被别人占着生成时的短轮询：拿到共享缓存就免费用，拿不到返回 null */
+    private String waitForPublicExplanation(Long questionId) {
+        long deadline = System.currentTimeMillis() + PUBLIC_EXPLAIN_WAIT_MILLIS;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(PUBLIC_EXPLAIN_POLL_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            String content = aiExplanationMapper.selectPublicContent(questionId, PUBLIC_ANSWER_HASH);
+            if (StringUtils.hasText(content)) {
+                return content;
+            }
+        }
+        return null;
     }
 
     private void streamText(String text, SseEmitter emitter) {

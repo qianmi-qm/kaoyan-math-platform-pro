@@ -1,92 +1,21 @@
-# 考研高等数学学习平台（v3）
+# 千米考研 · 考研高等数学智能学习平台
 
-Spring Boot 3 + MyBatis + MySQL + Vue 3 的考研数学学习平台。v3 在 v2（题库 / 练习 / 日报 / 间隔复习 / Redis / AI 讲解）基础上加入 **JWT 认证、多用户隔离、管理员后台、题库编辑、拍照搜题/搜题历史/错题本、同类题练习、token 刷新/撤销、Redis 限流、AI 每周免费配额与卡密付费池、修改密码、邮箱验证与找回密码**；后端 133 个单测 + 前端 42 个单测 + 3 条端到端用例全绿，Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份）实际启动验证通过，并已部署到 2C2G 云服务器。
+Spring Boot 3.2 + MyBatis + MySQL 8 + Redis 7 + Vue 3 的考研高等数学刷题与 AI 讲解平台，覆盖 **JWT 双 Token 认证与多用户隔离、题库与个人题库管理、DSR 间隔复习调度、学习分析日报与趋势、DeepSeek SSE 流式错题讲解、GLM-4V 拍照搜题与录题、内存向量语义召回、只读 MCP 工具端点、三层 AI 配额与卡密计费**，支持 Docker Compose 五容器一键部署（2C2G 单机实测运行）。
 
-> 版本说明：`v1.1.0-interview` 是面试稳定版；`v2.0.3` 是单用户技术版；当前 `v3` 分支开始产品化认证。历史 v1/v2 文档已清理，只保留当前学习与设计文档。从零阅读先看 [`LEARNING_MASTER.md`](docs/LEARNING_MASTER.md)，再按 [`LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md)、[`CODE_TOUR.md`](docs/CODE_TOUR.md)、[`ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`LEARNING_PLAN_4W.md`](docs/LEARNING_PLAN_4W.md)、[`LEARNING_PLAN_16W.md`](docs/LEARNING_PLAN_16W.md) 展开；AI 评测见 [`AI_EVAL.md`](docs/AI_EVAL.md)。零基础按 [`LEARNING_V4.md`](docs/LEARNING_V4.md) 的 21 天顺序学（v4 卡密版本配套）；面向面试的完整速通手册见 [`LEARNING_MANUAL_V5.md`](docs/LEARNING_MANUAL_V5.md)（7 天 / 10 天两条路线，含部署复盘与 24 道高频问答）。
+> 架构与工程文档：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（系统架构与取舍）、[`docs/CODE_TOUR.md`](docs/CODE_TOUR.md)（核心主链路）、[`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)（架构决策日志）、[`docs/AI_EVAL.md`](docs/AI_EVAL.md)（AI 拍照搜题评测基线）、[`docs/V3.md`](docs/V3.md)（认证与多用户设计）、[`deploy/README.md`](deploy/README.md)（2C2G 上线部署手册）。
 
-配套设计文档：《v1 方案与分层学习路线图》（本地 `kaoyan-math-v1-plan`，未随仓库发布）
+## 核心能力与工程基线
 
-## 验收基线（当前）
-
-| 检查项 | 当前结果 |
-|--------|----------|
-| `mvn compile` | BUILD SUCCESS |
-| `SkeletonSmokeTest`（4 个用例） | 全绿 |
-| `MasteryCalculatorTest`（10 个用例） | 全绿 |
-| `EbbinghausSchedulerTest`（阶段推进） | 全绿 |
-| `SpacedRepetitionSchedulerTest`（DSR 公式与毕业阈值） | 全绿 |
-| `mvn test` | 133/133 通过 |
-| `npm test`（Vitest） | 42/42 通过 |
-| `npm run test:e2e`（Playwright） | 3/3 通过 |
-| v1 业务链路（L1～L6） | 通过（v1 历史记录已清理） |
-| v3 认证 / 多用户 | 登录、注册、401、user_id 隔离通过 |
-| v3 权限 | 公共题库写接口/详情 403（仅 ADMIN）；个人题库所有登录用户可新增/导入，只能操作自己的题 |
-| v3 限流 | 同一账号+IP 5 次错误 → 429；同 IP 30 次跨账号错误 → 429（Redis 计数） |
-| v3 管理员引导 | ADMIN_USERNAME / ADMIN_PASSWORD 可独立创建/提升管理员 |
-| v3 用户管理 | ADMIN 可在 `/admin` 查看用户、调整角色，不能改自己 |
-| v3 题库编辑 | ADMIN 可在 `/admin/questions` 新增/编辑题目 |
-| v3 邮箱/找回 | 验证邮箱、忘记密码、重置密码（token 单次 30 分钟） |
-| v3 拍照搜题 | 上传/拍照 → vision 识别 → 答案 + 步骤；图片不落盘 |
-| v3 搜题历史 | 识别结果落库；支持历史、收藏/错题本、删除 |
-| v3 同类题 | 按知识点匹配题库，一键进入指定题练习 |
-| v3 学习分析 | 日报拆开始/提交/判分；整体掌握度按题量加权；近 7/30/90 天分题型、难度、复习执行和行动建议 |
-| 移动端 | 底部 5 Tab（题库/拍照/练习/复习/我的）+ 安全区适配；报告在账号菜单/账号页 |
-| 题库内容 | 68 道原创题（23 单选 / 23 填空 / 22 大题），含 18 道基础题 + 20 道进阶题 + 30 道仿真/复杂/压轴题，见 [`docs/CONTENT.md`](docs/CONTENT.md) |
-| v3 token | access 2h + refresh 7d，刷新轮换，登出/改密递增 token_version 撤销旧 token |
-| v3 AI 配额 | 每用户**每周（周一重置）10 次**真实模型调用，Redis/MySQL 记录用量；缓存与降级不扣 |
-| v4 卡密 | 线下收款 → 后台 `/admin/codes` 生成卡密（默认 10 次/张）→ 用户输入兑换 → 次数入 `ai_bonus_quota`，不随周重置 |
-| 个人题库 | 所有登录用户可「拍照识别 / Excel 导入」到自己的题库（`question.owner_id`），彼此不可见，同名题不冲突；公共题库仍仅 ADMIN 可写 |
-| 公共讲解缓存 | 公共题讲解按「题目 + 答案指纹」存 `ai_explanation_public`，命中不扣配额、不调模型；`POST /api/admin/ai/warmup` 可批量预热 |
-| 拍照录入 | 默认走智谱 GLM-4V-Flash（免费），只产出题干/选项/答案/难度，解析留空；每人每日 50 次上限，不消耗 AI 配额 |
-| Redis 报告缓存 | 命中 / 提交后失效 / Redis 宕机降级通过 |
-| AI 错题讲解 | SSE 首调 / 二次读库 / 无 key 降级通过 |
-| Docker Compose | 五容器 `up`（MySQL 3306 / 后端 8080 / 前端 5173；Redis 与备份容器仅内网） |
-
-红灯不是缺陷，是完成定义——当前 178 个测试（133 后端 + 42 前端 + 3 端到端）已全部转绿。
-
-## 验证记录（2026-10-19）
-
-完整命令与返回已随 v1 归档清理；摘要：
-
-| 项 | 结果 |
-|----|------|
-| 单元测试 | 133/133 通过（后端） |
-| v3 认证 | 无 token 401；learner + 本地配置密码登录 200；错密码 401 |
-| v3 权限 | bob（USER）不能新增/导入公共题目 403，但可导入到自己的题库；learner（ADMIN）可管理公共题库；详情接口仅 ADMIN |
-| v3 限流 | 同一账号+IP 5 次密码错误后第 6 次 429；跨账号同 IP 30 次也 429 |
-| v3 token | refresh 轮换成功；旧 access/旧 refresh 均 401；logout 后 access 401 |
-| v3 AI 配额 | mock 一次调用后 used=1、token_estimate>0；无 key 降级不扣配额 |
-| v3 密码 | 修改密码后旧 token 401、旧密码 401、新密码 200 |
-| v3 多用户 | learner 日报 total=1；新用户 alice 日报 total=0、练习记录 0 |
-| v3 前端 | 登录页渲染；表单登录后跳 `/bank`；未登录访问 `/bank` 跳 `/login` |
-| L1 知识点树 | 3 个根节点 / 6 个知识点 |
-| L2 题库 | 手动录入 4 题；Excel 导入 3 行 → 2 入库 + 1 重复；重复导入 0 入库 + 3 重复 |
-| L3 练习 | 4 条记录，服务端计时 2～3s，判分与自评正常 |
-| L4 日报 | 4 题 / 对 3 / 正确率 75% / 平均 2s，掌握度与区间查询正常 |
-| L5 复习 | 答错入队；记住 → stage 1、+2 天；忘了 → stage 0、+1 天 |
-| L6 前端 | `vite build` 通过；dev server + `/api` 代理联调通过 |
-| L7 部署 | `docker compose up -d --build` 四容器验证通过 |
-| v2 Redis | `report:1:{date}` 命中，TTL≈25h；提交后 key 删除并重新生成 |
-| v2 AI | 本地 mock OpenAI SSE 首调逐段返回并落库；二次读库不再调模型；无 key 降级 200 |
-| 压测（本机单实例） | 题库列表 342 QPS / p95 260ms；知识点树 1579 QPS / p95 27ms；日报快照 1317 QPS / p95 17ms |
-
-## 怎么学（六步闭环）
-
-L1～L5 已完成，下表保留作为 v1 复习参考；v2 的 Redis/AI 已并入当前实现，v3 认证见 [`docs/V3.md`](docs/V3.md)。
-
-对每一层：读契约（接口 javadoc / 测试）→ 合卷实现 → 跑测试验收 → 与 AI 生成的参考实现对比 → 记决策日志。
-
-| 层 | 范围 | 完成标志 | 主要文件 |
-|----|------|----------|----------|
-| L1 | 数据模型：DDL 已给，自己补 resultMap 与知识点点树 | 知识点树接口可用 | `db/schema.sql`、`KnowledgePoint*` |
-| L2 | 题库：录入 / 分页 / Excel 导入 | `QuestionServiceImpl` 全部方法可用 | `question/**`、`QuestionMapper.xml` |
-| L3 | 练习：选题 / 服务端计时 / 判分 | 练习三接口可用 | `practice/**` |
-| L4 | 报告：聚合 SQL + 掌握度 | `MasteryCalculatorTest` 全绿 | `report/domain`、`ReportServiceImpl` |
-| L5 | 复习：DSR 间隔调度（间隔 ≥ 180 天毕业） | `SpacedRepetitionSchedulerTest` 全绿 + 三接口可用 | `review/**` |
-| L6 | 前端：四页面 + KaTeX + ECharts | 走通"导入→练习→报告→复习" | `frontend/src/views/**` |
-| L7 | 工程收尾：README / 压测数字 / 简历 bullet | `docker compose up -d --build` 四容器跑通 | 全仓库 |
-
-每层的实现提示都写在对应 Service 接口的 javadoc 和 Mapper XML 注释里。
+| 模块 | 实现说明 |
+|------|----------|
+| **AI 流式讲解** | OpenAI 兼容 SSE 流式输出；有界线程池（核心 4 / 最大 8 / 队列 32 / `AbortPolicy`）防长连接排队；「公共共享缓存 → 用户缓存 → 模型 → 参考解析」多级降级；UUID + Lua 原子删锁防并发击穿重复扣费 |
+| **成本与配额治理** | 三层配额（每周免费 10 次 + 卡密付费池 + 全站每日上限）+ 单条条件 `UPDATE` 原子扣减 + 扣款凭证快照（支持跨周/跨日准确退款）+ 公共题预热缓存 |
+| **拍照搜题与录题** | 视觉模型直读图片（不落盘、文件头魔数校验、`Semaphore(4)` 并发保护）；`ModelJsonRepair` 字符上下文容错修复 LaTeX 与 JSON 转义冲突；答案缺失自动文本模型补算 |
+| **语义召回与查重** | 1024 维 Embedding 进程内向量索引（L2 归一化暴力点积 <1ms），相似题推荐采用 `0.85 × 余弦 + 0.15 × 知识点重合` 精排，拍照查重按纯余弦阈值判定 |
+| **MCP 只读服务** | JSON-RPC 2.0 端点 `/api/mcp`，暴露 `query_my_mastery` / `query_review_plan` 两个只读工具；复用 JWT 鉴权（`userId` 仅取自 `SecurityContext`），单用户 30 次/分限流 |
+| **认证与安全** | JWT（access 2h + refresh 7d 单次轮换）+ `token_version` 改密/登出即时撤销 + BCrypt 慢哈希 + Redis 登录/注册多维度限流 + DOMPurify 防 XSS |
+| **复习调度与分析** | DSR（Difficulty / Stability / Retrievability）间隔重复调度模型（180 天毕业阈值）；当天实时计算 + 历史快照日报 + 7/30/90 天综合掌握度分析 |
+| **部署与测试** | Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份，JVM 384M / InnoDB 256M 适配 2C2G）；后端 JUnit 5 单测 + 前端 42 Vitest + 3 Playwright E2E |
 
 ## 运行
 
@@ -140,7 +69,7 @@ docker compose up -d --build
 ```bash
 cd backend
 mvn compile        # 编译
-mvn test           # 133 个验收测试全绿
+mvn test           # 后端单元测试
 
 cd ../frontend
 npm install        # 首次安装（Docker 构建走 npm ci，锁文件已同步）
@@ -154,42 +83,32 @@ npm run test:e2e   # Playwright：登录页、忘记密码、注册后进入复�
 backend/
   src/main/java/com/kaoyan/platform/
     common/      # Result 统一响应 / 全局异常 / Clock / CurrentUser / 启动迁移
-    auth/        # v3：JWT / Spring Security / 登录注册
-    user/        # v3：用户实体与 UserMapper
-    question/    # 题库模块（L1/L2）
-    practice/    # 练习模块（L3）
-    report/      # 报告模块 + MasteryCalculator + Redis 缓存（L4/v2）
-    review/      # 复习模块 + SpacedRepetitionScheduler（DSR 调度）与 EbbinghausScheduler（阶段展示）（L5）
-    ai/          # v2：错题 AI 讲解（SSE + 落库 + 降级）
+    auth/        # JWT / Spring Security / 登录注册与限流
+    user/        # 用户实体与 UserMapper
+    question/    # 公共题库与知识点模块
+    questionbank/# 个人题库与 Excel 导入
+    practice/    # 练习、服务端计时与判分模块
+    report/      # 日报、趋势分析 + Redis 缓存
+    review/      # DSR 间隔重复调度与复习队列
+    ai/          # SSE 讲解 / 配额与卡密 / 拍照搜题 / 语义召回 / JSON 容错
+    mcp/         # 只读 MCP JSON-RPC 2.0 端点与限流
   src/main/resources/
-    db/schema.sql        # 12 张表 DDL + 初始数据（启动迁移再补 ai_bonus_quota / redemption_code，实际 14 张）
-    mapper/*.xml         # MyBatis SQL
-  src/test/java/         # 验收测试：133 个用例（27 个测试类，含 v2/v3 安全/配额/邮件/拍照/历史、v4 卡密、个人题库）
+    db/          # DDL 与题库初始化脚本
+    mapper/      # MyBatis SQL
+  src/test/java/ # JUnit 5 后端单元测试
 frontend/
-  src/views/     # 六页面（登录/题库/练习/报告/复习/账号）+ 管理员用户页
+  src/views/     # 登录 / 题库 / 拍照 / 练习 / 报告 / 复习 / 账号 / 管理后台
   src/auth.js    # token 持久化 / 登录态 / mock 模式 / 多标签同步
-  src/api/       # 请求封装 + 401 拦截 + 后端/mock 字段统一适配
+  src/api/       # 请求封装 + 401 拦截 + 字段契约适配
   src/mock/      # 前端 mock 数据层（无后端演示用）
-  scripts/       # contract-check.mjs：真实接口字段契约检查
+  scripts/       # contract-check.mjs：接口字段契约检查
   src/utils/     # math.js 公式渲染 / ui.js 公共样式映射
-docs/DECISION_LOG.md     # 决策日志（架构决策 + 联调踩坑）
+docs/ARCHITECTURE.md     # 系统架构与关键取舍
+docs/CODE_TOUR.md        # 核心业务主链路说明
+docs/DECISION_LOG.md     # 架构决策与排障日志
 docs/AI_EVAL.md          # AI 拍照搜题评测方法与基线
-docs/V3.md               # v3：认证 / 多用户 / JWT 设计与验收
-docker-compose.yml       # mysql + redis + backend + frontend + mysql-backup 一键启动
+docs/V3.md               # 认证 / 多用户 / JWT 设计文档
+deploy/                  # 2C2G 生产部署脚本与手册
+docker-compose.yml       # 本地一键编排
+docker-compose.prod.yml  # 2C2G 生产编排（内存与日志限制）
 ```
-
-## 常用面试问题索引（先自测再看提示）
-
-- 为什么 Service 层要接口 + 实现？项目里每个模块都这么拆了。
-- `(user_id, practice_date)` 联合索引的最左前缀：`PracticeRecordMapper.selectByUserAndDate` 必须让 user_id 出现在等值条件里。
-- 为什么 `selectDailyAgg` 里正确数用 `COUNT(is_correct = 1 OR NULL)` 而不是 `SUM(is_correct)`？——有 NULL 行时两者结果不同。
-- `@Scheduled` 多实例会重复执行怎么办？——见 `ReviewServiceImpl` 的思考题注释。
-- 前端计时为什么不能作数？——见 `PracticeService.submit` javadoc 第 1 条。
-- v2 为什么先更 DB 再删缓存？——Cache-Aside 下避免旧值回填；见 `ReportCacheService`。
-- Redis 穿透/击穿/雪崩怎么防？——空值缓存可扩展、TTL 加随机抖动、故障 30 秒熔断降级。
-- 为什么用 SSE 不用 WebSocket？——AI 讲解是单向推送，SSE 基于 HTTP、断线重连简单。
-- AI 讲解怎么控 token？——成功后按 `(user_id, question_id, answer_hash)` 落库复用，prompt 截断，二次查看不再调模型。
-- 没有 AI key 会怎样？——降级为参考解析 + 正确答案，HTTP 200，不阻塞练习流程。
-- v3 为什么用 JWT + 无状态 Session？——前端是 SPA，JWT 放 Authorization 头；服务端不存 session，扩容不用粘性会话。
-- 多用户怎么保证隔离？——`CurrentUser` 从 SecurityContext 取 `user_id`，所有练习/报告/复习查询都带 user_id；测试里 learner 有 1 条、alice 为 0。
-- SSE 为什么在异步线程拿不到登录用户？——SecurityContext 默认不跨线程；在请求线程取 userId 再传入 `ai-explain` 线程池，异步 dispatch 放行 ASYNC。

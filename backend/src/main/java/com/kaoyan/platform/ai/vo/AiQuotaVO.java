@@ -18,4 +18,10 @@ public class AiQuotaVO {
     private int remaining;
     /** 卡密兑换来、还没用完的次数（不随周重置） */
     private int bonusRemaining;
+    /** 拍照识图每日上限（独立于每周讲解配额） */
+    private int photoLimit;
+    /** 今日已用的识图次数 */
+    private int photoUsed;
+    /** 今日剩余识图次数 */
+    private int photoRemaining;
 }

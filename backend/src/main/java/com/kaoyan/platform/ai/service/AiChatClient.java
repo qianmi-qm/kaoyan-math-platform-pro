@@ -49,16 +49,21 @@ public class AiChatClient {
      * 视觉识别专用 provider：配了 ZHIPU_API_KEY 就走智谱 GLM-4V-Flash，
      * 否则回退到原来的 vision-* 配置，老部署不改环境变量也能继续用。
      */
+    /**
+     * 智谱视觉 provider，仅供「我的题库」录入使用。
+     * 模型名用 zhipuVisionModel 而不是 visionModel：
+     * 后者是拍照搜题（DeepSeek）的模型，两者混用必然有一边拿到对方的模型名而 400。
+     */
     public VisionProvider visionProvider(AiProperties properties) {
         if (StringUtils.hasText(properties.getZhipuApiKey())) {
             return new VisionProvider(properties.getZhipuBaseUrl(), properties.getZhipuApiKey(),
-                    properties.getVisionModel());
+                    properties.getZhipuVisionModel(), properties.getZhipuMaxTokens());
         }
         return new VisionProvider(properties.getVisionBaseUrl(), properties.getVisionApiKey(),
-                properties.getVisionModel());
+                properties.getVisionModel(), properties.getVisionMaxTokens());
     }
 
-    public record VisionProvider(String baseUrl, String apiKey, String model) {
+    public record VisionProvider(String baseUrl, String apiKey, String model, int maxTokens) {
 
         public boolean configured() {
             return StringUtils.hasText(baseUrl)

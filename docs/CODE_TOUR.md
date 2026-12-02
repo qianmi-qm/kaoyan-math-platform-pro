@@ -1,7 +1,7 @@
 # Code Tour：四条主链路
 
-> 用法：开着应用读，不要只看代码。每条链路先看入口，再看出口，中间文件按顺序读。
-> 配套：`docs/ARCHITECTURE.md`、`docs/LEARNING_GUIDE.md`。
+> 用法：按主链路从入口到出口顺序阅读。
+> 配套文档：`docs/ARCHITECTURE.md`、`docs/DECISION_LOG.md`。
 
 ## 0. 先建立一张地图
 

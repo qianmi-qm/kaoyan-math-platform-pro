@@ -9,7 +9,7 @@
 
 ## 一、本地：构建并上传
 
-在项目根目录（`E:\the first ai program\kaoyan-math-platform`）打开 PowerShell：
+在项目根目录打开 PowerShell：
 
 ```powershell
 .\deploy\build-local.ps1 -ServerIp 你的公网IP

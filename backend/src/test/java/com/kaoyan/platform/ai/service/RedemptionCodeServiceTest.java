@@ -92,7 +92,7 @@ class RedemptionCodeServiceTest {
     void redeemAddsTimes() {
         when(codeMapper.selectByCode("ABCDEFGHJKLM")).thenReturn(unused("ABCDEFGHJKLM", 10));
         when(codeMapper.markRedeemed(eq("ABCDEFGHJKLM"), eq(7L), any())).thenReturn(1);
-        AiQuotaVO expected = new AiQuotaVO(LocalDate.of(2026, 11, 9), 10, 10, 0, 10);
+        AiQuotaVO expected = new AiQuotaVO(LocalDate.of(2026, 11, 9), 10, 10, 0, 10, 25, 0, 25);
         when(quotaService.quota(7L)).thenReturn(expected);
 
         AiQuotaVO actual = service.redeem(7L, "abcd-efgh-jklm");
