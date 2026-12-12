@@ -1,6 +1,8 @@
 # 千米考研 · 考研高等数学智能学习平台
 
-Spring Boot 3.2 + MyBatis + MySQL 8 + Redis 7 + Vue 3 的考研高等数学刷题与 AI 讲解平台，覆盖 **JWT 双 Token 认证与多用户隔离、题库与个人题库管理、DSR 间隔复习调度、学习分析日报与趋势、DeepSeek SSE 流式错题讲解、GLM-4V 拍照搜题与录题、内存向量语义召回、只读 MCP 工具端点、三层 AI 配额与卡密计费**，支持 Docker Compose 五容器一键部署（2C2G 单机实测运行）。
+> **声明**：本项目为个人学习与技术演示项目，所有功能（含兑换码/卡密模块）仅作并发控制与配额治理功能测试，不涉及任何商业收费或营利行为。
+
+Spring Boot 3.2 + MyBatis + MySQL 8 + Redis 7 + Vue 3 的考研高等数学刷题与 AI 讲解平台，覆盖 **JWT 双 Token 认证与多用户隔离、题库与个人题库管理、DSR 间隔复习调度、学习分析日报与趋势、DeepSeek SSE 流式错题讲解、GLM-4V 拍照搜题与录题、内存向量语义召回、只读 MCP 工具端点、三层 AI 配额与兑换码额度管理**，支持 Docker Compose 五容器一键部署（2C2G 单机实测运行）。
 
 > 架构与工程文档：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（系统架构与取舍）、[`docs/CODE_TOUR.md`](docs/CODE_TOUR.md)（核心主链路）、[`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)（架构决策日志）、[`docs/AI_EVAL.md`](docs/AI_EVAL.md)（AI 拍照搜题评测基线）、[`docs/V3.md`](docs/V3.md)（认证与多用户设计）、[`deploy/README.md`](deploy/README.md)（2C2G 上线部署手册）。
 
@@ -8,8 +10,8 @@ Spring Boot 3.2 + MyBatis + MySQL 8 + Redis 7 + Vue 3 的考研高等数学刷�
 
 | 模块 | 实现说明 |
 |------|----------|
-| **AI 流式讲解** | OpenAI 兼容 SSE 流式输出；有界线程池（核心 4 / 最大 8 / 队列 32 / `AbortPolicy`）防长连接排队；「公共共享缓存 → 用户缓存 → 模型 → 参考解析」多级降级；UUID + Lua 原子删锁防并发击穿重复扣费 |
-| **成本与配额治理** | 三层配额（每周免费 10 次 + 卡密付费池 + 全站每日上限）+ 单条条件 `UPDATE` 原子扣减 + 扣款凭证快照（支持跨周/跨日准确退款）+ 公共题预热缓存 |
+| **AI 流式讲解** | OpenAI 兼容 SSE 流式输出；有界线程池（核心 4 / 最大 8 / 队列 32 / `AbortPolicy`）防长连接排队；「公共共享缓存 → 用户缓存 → 模型 → 参考解析」多级降级；UUID + Lua 原子删锁防并发击穿重复扣减额度 |
+| **成本与配额治理** | 三层配额（每周免费 10 次 + 兑换码扩展池 + 全站每日上限）+ 单条条件 `UPDATE` 原子扣减 + 扣减凭证快照（支持跨周/跨日准确返还额度）+ 公共题预热缓存 |
 | **拍照搜题与录题** | 视觉模型直读图片（不落盘、文件头魔数校验、`Semaphore(4)` 并发保护）；`ModelJsonRepair` 字符上下文容错修复 LaTeX 与 JSON 转义冲突；答案缺失自动文本模型补算 |
 | **语义召回与查重** | 1024 维 Embedding 进程内向量索引（L2 归一化暴力点积 <1ms），相似题推荐采用 `0.85 × 余弦 + 0.15 × 知识点重合` 精排，拍照查重按纯余弦阈值判定 |
 | **MCP 只读服务** | JSON-RPC 2.0 端点 `/api/mcp`，暴露 `query_my_mastery` / `query_review_plan` 两个只读工具；复用 JWT 鉴权（`userId` 仅取自 `SecurityContext`），单用户 30 次/分限流 |
@@ -38,7 +40,7 @@ docker compose up -d --build
 # 拍照搜题需要另行配置 AI_VISION_API_KEY / AI_VISION_BASE_URL / AI_VISION_MODEL
 # 免费额度：AI_FREE_QUOTA_PER_WEEK（默认 10，每周一重置）；用完靠卡密兑换
 # 全站兜底：AI_GLOBAL_DAILY_LIMIT（默认 300 次/天，所有用户合计）
-# 卡密：管理员登录 → /admin/codes 生成 → 用户付款后把码发给他 → 页面输入兑换
+# 演示兑换码：管理员登录 → /admin/codes 生成测试码 → 页面输入兑换（仅作功能测试，不涉及任何收费）
 # 本机 3306 已被占用时（常见）：
 #   MYSQL_PORT=3307 docker compose up -d --build
 # schema 变更后需要重建数据库卷（会清空数据）：

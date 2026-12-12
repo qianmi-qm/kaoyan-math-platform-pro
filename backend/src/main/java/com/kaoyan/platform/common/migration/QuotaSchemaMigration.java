@@ -35,7 +35,7 @@ public class QuotaSchemaMigration implements ApplicationRunner {
                   user_id    BIGINT PRIMARY KEY COMMENT '用户 id，一人一行',
                   remaining  INT NOT NULL DEFAULT 0 COMMENT '卡密兑换来、尚未用完的 AI 次数',
                   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE = InnoDB COMMENT 'AI 付费次数余额（卡密兑换）'
+                ) ENGINE = InnoDB COMMENT 'AI 扩展次数余额（兑换码兑换）'
                 """);
         createTable("redemption_code", """
                 CREATE TABLE redemption_code (

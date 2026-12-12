@@ -75,7 +75,7 @@ onMounted(load)
         <div class="eyebrow">Admin</div>
         <h1 class="mt-2 text-2xl font-semibold tracking-tight text-slate-900">卡密管理</h1>
         <p class="mt-1 text-sm text-slate-500">
-          线下收款后在这里生成卡密发给用户。当前列表未使用 {{ unusedCount }} 张。
+          个人学习演示项目，卡密仅作功能测试，不涉及任何收费。当前列表未使用 {{ unusedCount }} 张。
         </p>
       </div>
       <button class="btn-secondary" :disabled="loading" @click="load">刷新</button>

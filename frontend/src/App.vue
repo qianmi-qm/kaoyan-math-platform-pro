@@ -163,9 +163,27 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
     </main>
 
     <footer class="relative mx-auto hidden max-w-6xl items-center justify-between px-6 pb-8 pt-2 text-[11px] text-slate-400 sm:flex">
-      <span>千米考研 · 把每一道错题变成下一次得分</span>
-      <span>v3.11 · 学习数据按账号隔离</span>
+      <span>千米考研 · 个人学习演示项目，卡密仅作功能测试，不涉及任何收费</span>
+      <span class="flex items-center gap-3">
+        <span>v3.11 · 学习数据按账号隔离</span>
+        <a
+          href="https://beian.miit.gov.cn"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="transition hover:text-slate-600"
+        >沪ICP备2026066874号-1</a>
+      </span>
     </footer>
+
+    <!-- 移动端备案号：管局可能用手机核查，必须有 -->
+    <div class="relative mx-auto px-6 pb-24 pt-2 text-center text-[11px] text-slate-400 sm:hidden">
+      <div class="mb-1">个人学习演示项目，卡密仅作功能测试，不涉及任何收费</div>
+      <a
+        href="https://beian.miit.gov.cn"
+        target="_blank"
+        rel="noopener noreferrer"
+      >沪ICP备2026066874号-1</a>
+    </div>
 
     <!-- 手机端底部导航 -->
     <nav class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_16px_rgba(15,23,42,0.06)] backdrop-blur-xl lg:hidden">

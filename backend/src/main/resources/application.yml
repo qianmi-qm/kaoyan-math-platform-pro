@@ -76,7 +76,7 @@ app:
     model: ${AI_MODEL:deepseek-chat}
     timeout-seconds: 60
     max-context-chars: 4000
-    # 每周免费 AI 次数（自然周，周一重置）；用完后靠卡密兑换的付费次数继续
+    # 每周免费 AI 次数（自然周，周一重置）；用完后靠兑换码（卡密）增加的扩展次数继续
     free-quota-per-week: ${AI_FREE_QUOTA_PER_WEEK:10}
     # 全站每日 AI 调用上限（所有用户合计），防止脚本刷爆 API 账单；0 表示不限制
     global-daily-limit: ${AI_GLOBAL_DAILY_LIMIT:300}

@@ -65,7 +65,7 @@ class AiQuotaServiceTest {
     }
 
     @Test
-    @DisplayName("免费还有余额：扣免费池，不碰付费次数")
+    @DisplayName("免费还有余额：扣免费池，不碰扩展次数")
     void consumePrefersFree() {
         when(usageMapper.tryConsume(1L, weekStart, 10)).thenReturn(1);
 
@@ -74,7 +74,7 @@ class AiQuotaServiceTest {
     }
 
     @Test
-    @DisplayName("免费用完：自动扣卡密兑换的付费次数")
+    @DisplayName("免费用完：自动扣兑换码增加的扩展次数")
     void consumeFallsBackToBonus() {
         when(usageMapper.tryConsume(1L, weekStart, 10)).thenReturn(0);
         when(bonusMapper.tryConsume(1L)).thenReturn(1);
@@ -92,7 +92,7 @@ class AiQuotaServiceTest {
     }
 
     @Test
-    @DisplayName("配额查询：本周已用、免费剩余、付费余额")
+    @DisplayName("配额查询：本周已用、免费剩余、扩展余额")
     void quotaReportsAllPools() {
         AiUsage usage = new AiUsage();
         usage.setRequestCount(7);
@@ -110,7 +110,7 @@ class AiQuotaServiceTest {
     }
 
     @Test
-    @DisplayName("从没兑过卡密：付费余额行不存在，按 0 返回而不是 NPE")
+    @DisplayName("从没用过兑换码：扩展余额行不存在，按 0 返回而不是 NPE")
     void quotaHandlesMissingBonusRow() {
         when(usageMapper.selectByUserAndDate(1L, weekStart)).thenReturn(null);
         when(bonusMapper.selectRemaining(1L)).thenReturn(null);
@@ -201,7 +201,7 @@ class AiQuotaServiceTest {
     }
 
     @Test
-    @DisplayName("周免费额度配成 0：直接走付费池，不建免费计数行")
+    @DisplayName("周免费额度配成 0：直接走扩展池，不建免费计数行")
     void zeroFreeQuotaSkipsUsageTable() {
         AiQuotaService noFree = new AiQuotaService(usageMapper, bonusMapper, redis, clock, 0, 0, 25);
         when(bonusMapper.tryConsume(1L)).thenReturn(1);

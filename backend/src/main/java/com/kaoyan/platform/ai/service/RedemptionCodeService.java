@@ -17,10 +17,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 卡密兑换（第一期收款方案）：线下收款 → 管理员批量生成码 → 用户输入兑换。
+ * 兑换码（卡密）发放与核销：管理员批量生成测试码 → 用户在页面输入兑换扩展额度。
  *
- * 不接支付网关、不碰资质，只解决"把收到的钱换成 AI 次数"这件事。
- * 后续接微信/支付宝时，订单表和这套发放逻辑可以复用，兑换接口退化成另一个入口。
+ * 个人学习演示模块，仅用于验证条件更新防并发重入与配额治理链路，不涉及任何收费或支付网关。
  */
 @Service
 public class RedemptionCodeService {
@@ -80,7 +79,7 @@ public class RedemptionCodeService {
     /**
      * 用户兑换。
      * 先条件更新（status=0 才更新成功）再加次数：并发兑换同一张码时只有一个事务能成功，
-     * 另一个人拿到"已被使用"，不会出现一次付款变成两次额度。
+     * 另一个人拿到"已被使用"，不会出现同一张兑换码被重复核销多次增加额度。
      */
     @Transactional
     public AiQuotaVO redeem(Long userId, String rawCode) {

@@ -197,11 +197,12 @@ onBeforeUnmount(() => {
         <div class="eyebrow">AI Vision</div>
         <h1 class="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">拍照搜题</h1>
         <p class="mt-2 max-w-xl text-sm leading-6 text-slate-500">拍下题目，识别题干与公式，给出答案和分步解析。图片只用于本次识别，不会写入题库。</p>
+        <p class="mt-1 text-xs text-slate-400">个人学习演示项目，卡密仅作功能测试，不涉及任何收费。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <div v-if="quota" class="chip bg-white text-slate-500 ring-1 ring-slate-200">
           <span class="mr-1 h-1.5 w-1.5 rounded-full" :class="quotaEmpty ? 'bg-rose-500' : 'bg-emerald-500'"></span>
-          本周免费 {{ quota.remaining }} 次<template v-if="quota.bonusRemaining > 0"> · 已购 {{ quota.bonusRemaining }} 次</template>
+          本周免费 {{ quota.remaining }} 次<template v-if="quota.bonusRemaining > 0"> · 新增 {{ quota.bonusRemaining }} 次</template>
         </div>
         <button v-if="quota" class="btn-secondary" @click="showRedeem = !showRedeem">兑换码</button>
         <RouterLink to="/photo/history" class="btn-secondary">搜题历史</RouterLink>
@@ -213,7 +214,7 @@ onBeforeUnmount(() => {
         <div>
           <h2 class="text-sm font-semibold text-slate-900">用兑换码增加次数</h2>
           <p class="mt-1 text-xs leading-5 text-slate-500">
-            每周免费 {{ quota?.limit ?? 10 }} 次，周一重置。兑换码可联系管理员获取，拿到后填在下面。
+            每周免费 {{ quota?.limit ?? 10 }} 次，周一重置。个人学习演示项目，卡密仅作功能测试，不涉及任何收费。
           </p>
         </div>
         <button class="shrink-0 text-xs text-slate-400 hover:text-slate-600" @click="showRedeem = false">收起</button>

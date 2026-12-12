@@ -29,7 +29,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  *
  * 关键约束：
  * - 图片只在内存里转 data URL，不落盘
- * - 消耗的是每周免费 + 卡密付费池（与 AI 讲解共用），失败退款
+ * - 消耗的是每周免费 + 兑换码扩展池（与 AI 讲解共用），失败返还额度
  * - 视觉模型只识别题干没给答案时，用文本模型补一次
  * - 历史保存不在这里：用户确认后由 PhotoHistoryService 落库
  */
@@ -95,7 +95,7 @@ public class PhotoSearchService {
                     "当前搜题人数较多，请稍后再试");
         }
         try {
-            // 拍照搜题是「解题」服务，消耗讲解配额（周免费 + 卡密付费池），
+            // 拍照搜题是「解题」服务，消耗讲解配额（周免费 + 兑换码扩展池），
             // 与「我的题库」的每日识图次数是两套口径，不要合并
             AiQuotaService.QuotaTicket ticket = quotaService.tryConsume(userId);
             if (ticket == null) {
@@ -149,7 +149,7 @@ public class PhotoSearchService {
     /**
      * 识别成功后做一次向量查重：命中题库就顺手告诉用户"这题题库里有"。
      *
-     * <p>本版不改扣费语义：识图已按次扣过，命中与否不影响本次结果；
+     * <p>本版不改配额扣减语义：识图已按次扣过，命中与否不影响本次结果；
      * 是否"命中即退款"留给产品决定，代码不替它做选择。
      * 向量未启用或调用失败时 findDuplicate 返回空，这里静默跳过。
      */
