@@ -38,8 +38,8 @@ public class AiQuotaService {
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
             Long.class);
 
-    /** 扣减来源。退款必须退回原来的池子，否则免费次数会被"洗"成永久次数。 */
-    public enum Pool { FREE, BONUS }
+    /** 扣减来源。退款必须退回原来的池子，否则免费次数会被"洗"成永久次数；GLOBAL_ONLY 表示公共题首次生成只占全站预算、不扣个人池。 */
+    public enum Pool { FREE, BONUS, GLOBAL_ONLY }
 
     /**
      * 扣减凭证：记录扣的是哪个池子、扣款当周周一以及扣款当日日期。
@@ -95,6 +95,17 @@ public class AiQuotaService {
             return new QuotaTicket(Pool.BONUS, weekStart, today);
         }
         return null;
+    }
+
+    /**
+     * 公共题首次在线生成：只校验并占用全站每日兜底预算，不扣用户个人免费池或扩展池。
+     * 保证公共题讲解对用户免费，同时保留全站每日硬顶防止未预热新题被刷爆账单。
+     */
+    public QuotaTicket tryConsumeGlobalOnly() {
+        checkGlobalBudget();
+        LocalDate today = LocalDate.now(clock);
+        countGlobal();
+        return new QuotaTicket(Pool.GLOBAL_ONLY, weekStart(), today);
     }
 
     /**
@@ -187,7 +198,7 @@ public class AiQuotaService {
                 log.warn("免费额度退款未命中计数行：user={}, weekStart={}",
                         userId, ticket.weekStart());
             }
-        } else {
+        } else if (ticket.pool() == Pool.BONUS) {
             bonusMapper.refund(userId);
         }
         releaseGlobal(ticket.usageDate());

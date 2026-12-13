@@ -1,6 +1,7 @@
 package com.kaoyan.platform.questionbank.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.ai.service.QuestionExtractionService;
 import com.kaoyan.platform.ai.vo.QuestionExtractResult;
 import com.kaoyan.platform.common.exception.BusinessException;
@@ -51,17 +52,20 @@ public class QuestionBankServiceImpl implements QuestionBankService {
     private final KnowledgePointMapper knowledgePointMapper;
     private final QuestionService questionService;
     private final QuestionExtractionService questionExtractionService;
+    private final AiExplanationMapper aiExplanationMapper;
     private final ObjectMapper objectMapper;
 
     public QuestionBankServiceImpl(QuestionMapper questionMapper,
                                    KnowledgePointMapper knowledgePointMapper,
                                    QuestionService questionService,
                                    QuestionExtractionService questionExtractionService,
+                                   AiExplanationMapper aiExplanationMapper,
                                    ObjectMapper objectMapper) {
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
         this.questionService = questionService;
         this.questionExtractionService = questionExtractionService;
+        this.aiExplanationMapper = aiExplanationMapper;
         this.objectMapper = objectMapper;
     }
 
@@ -158,17 +162,28 @@ public class QuestionBankServiceImpl implements QuestionBankService {
             throw new BusinessException(ErrorCode.CONFLICT, "你的题库里已有相同题干的题目");
         }
 
+        String nextContent = dto.getContent().trim();
+        String nextAnswer = dto.getAnswer().trim();
+        String nextAnalysis = blankToNull(dto.getAnalysis());
+        boolean explanationStale = !Objects.equals(existing.getContent(), nextContent)
+                || !Objects.equals(existing.getOptions(), optionsJson)
+                || !Objects.equals(existing.getAnswer(), nextAnswer)
+                || !Objects.equals(existing.getAnalysis(), nextAnalysis);
+
         existing.setType(dto.getType());
-        existing.setContent(dto.getContent().trim());
+        existing.setContent(nextContent);
         existing.setOptions(optionsJson);
-        existing.setAnswer(dto.getAnswer().trim());
-        existing.setAnalysis(blankToNull(dto.getAnalysis()));
+        existing.setAnswer(nextAnswer);
+        existing.setAnalysis(nextAnalysis);
         existing.setDifficulty(dto.getDifficulty());
         existing.setContentHash(hash);
         questionMapper.update(existing);
         questionMapper.deleteQuestionKp(id);
         for (Long kpId : kpIds) {
             questionMapper.insertQuestionKp(id, kpId);
+        }
+        if (explanationStale) {
+            aiExplanationMapper.deleteByQuestionId(id);
         }
         return toVO(existing, kpIds);
     }

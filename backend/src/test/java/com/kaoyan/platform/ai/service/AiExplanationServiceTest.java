@@ -20,6 +20,7 @@ import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -74,6 +75,7 @@ class AiExplanationServiceTest {
         record.setUserId(USER_ID);
         record.setQuestionId(QUESTION_ID);
         record.setSubmittedAnswer(submittedAnswer);
+        record.setSubmittedAt(LocalDateTime.of(2026, 10, 19, 10, 0));
         return record;
     }
 
@@ -210,5 +212,37 @@ class AiExplanationServiceTest {
 
         verify(quotaService, never()).tryConsume(anyLong());
         verify(quotaService).releasePublicExplainLock(QUESTION_ID, "pub-tok");
+    }
+
+    @Test
+    @DisplayName("未提交答案的练习记录：禁止调 AI 讲解提前套答案，不扣配额不抢锁")
+    void unsubmittedRecordRejectedWithoutConsumingQuota() {
+        PracticeRecord unsubmitted = record(null);
+        unsubmitted.setSubmittedAt(null);
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(unsubmitted);
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(questionMapper, never()).selectById(anyLong());
+        verify(quotaService, never()).tryAcquirePublicExplainLock(anyLong());
+        verify(quotaService, never()).tryAcquireExplainLock(anyLong(), anyLong());
+        verify(quotaService, never()).tryConsume(anyLong());
+        verify(quotaService, never()).tryConsumeGlobalOnly();
+    }
+
+    @Test
+    @DisplayName("未预热公共题首次在线生成：只扣全站每日预算，绝不扣首个查看用户的个人池")
+    void publicCacheMissConsumesGlobalOnlyNotPersonalQuota() {
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(null));
+        when(aiExplanationMapper.selectPublicContent(QUESTION_ID, "")).thenReturn(null);
+        when(quotaService.tryAcquirePublicExplainLock(QUESTION_ID)).thenReturn("pub-tok-2");
+        when(quotaService.tryConsumeGlobalOnly()).thenReturn(null);
+
+        service.doStream(RECORD_ID, USER_ID, new SseEmitter());
+
+        verify(quotaService).tryConsumeGlobalOnly();
+        verify(quotaService, never()).tryConsume(anyLong());
+        verify(quotaService).releasePublicExplainLock(QUESTION_ID, "pub-tok-2");
     }
 }

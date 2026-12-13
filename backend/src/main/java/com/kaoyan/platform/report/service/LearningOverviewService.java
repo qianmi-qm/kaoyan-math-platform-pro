@@ -79,8 +79,8 @@ public class LearningOverviewService {
         vo.setReviewStats(safeReviewStats(userId));
 
         if (records.isEmpty()) {
-            vo.getSuggestions().add(new ActionSuggestionVO(
-                    "还没有练习数据", "先完成一组练习，分析才有意义", "/practice"));
+            vo.setSuggestions(List.of(new ActionSuggestionVO(
+                    "还没有练习数据", "先完成一组练习，分析才有意义", "/practice")));
             return vo;
         }
 

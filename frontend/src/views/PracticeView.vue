@@ -3,7 +3,7 @@ import { ref, computed, onUnmounted, onMounted } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import api, { refreshAccessToken } from '../api'
 import { authHeaders, authState, clearAuth, isMockMode } from '../auth'
-import { renderMath } from '../utils/math'
+import { renderAnswer, renderMath } from '../utils/math'
 import { diffColor } from '../utils/ui'
 
 const route = useRoute()
@@ -200,9 +200,7 @@ function flushPendingAiText() {
 }
 
 function renderAiText(text) {
-  return renderMath(text)
-    .replace(/\n/g, '<br>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  return renderMath(text, { markdown: true })
 }
 
 async function loadQuota() {
@@ -544,7 +542,7 @@ onUnmounted(() => {
               {{ results[currentQ.recordId].isCorrect ? '✓ 回答正确' : '✗ 回答错误' }}
             </div>
             <div class="text-sm text-slate-700">
-              正确答案：<span class="font-mono" v-html="renderMath('$' + results[currentQ.recordId].correctAnswer + '$')"></span>
+              正确答案：<span class="font-mono" v-html="renderAnswer(results[currentQ.recordId].correctAnswer)"></span>
             </div>
             <div class="text-sm text-slate-600 mt-1">用时 {{ results[currentQ.recordId].durationSec }} 秒</div>
           </div>
@@ -572,7 +570,7 @@ onUnmounted(() => {
 
           <div v-if="results[currentQ.recordId].isCorrect === false && !isMockMode()" class="flex items-center justify-end gap-3">
             <span v-if="aiQuota" class="mr-auto text-xs text-slate-400">
-              今日 AI 剩余 {{ aiQuota.remaining }} 次
+              本周免费剩余 {{ aiQuota.remaining }} 次<template v-if="aiQuota.bonusRemaining > 0"> · 新增 {{ aiQuota.bonusRemaining }} 次</template>
             </span>
             <button
               @click="explainWithAi(currentQ.recordId)"

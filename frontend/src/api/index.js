@@ -113,11 +113,19 @@ http.interceptors.response.use(
     // - 排除 login/register：这两个接口的 401 是"账号或密码错"，刷新 token 无意义，
     //   若也去刷新，用户输错密码时会先触发一次无谓的 token 轮换；
     // - 排除 refresh 本身：刷新接口自己 401 说明 refresh 也废了，再递归刷新就是死循环。
+    // 业务类 401（非登录态过期）：输错原密码、邮件一次性链接失效、登录/注册失败，
+    // 这些响应绝不能触发 refresh 轮换，也不能清空当前用户的登录态并踢回登录页。
+    const isUnauthEndpoint = url.includes('/auth/login')
+      || url.includes('/auth/register')
+      || url.includes('/auth/reset-password')
+      || url.includes('/auth/verify-email')
+    const isWrongOldPassword = url.includes('/auth/password') && body?.message === '原密码错误'
+    const isBusiness401 = isUnauthEndpoint || isWrongOldPassword
+
     const shouldRefresh = error.response?.status === 401
       && authState.refreshToken
       && !original?._retry
-      && !url.includes('/auth/login')
-      && !url.includes('/auth/register')
+      && !isBusiness401
       && !url.includes('/auth/refresh')
 
     if (shouldRefresh) {
@@ -170,7 +178,7 @@ http.interceptors.response.use(
     // 用 location.assign 而不是 router.push：需要丢掉内存里的旧 store/旧组件状态，
     // 否则残留的页面数据可能带着过期身份继续渲染。
     // 判断 pathname 是为了防止在登录页反复 assign 造成刷新循环。
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !isBusiness401) {
       clearAuth()
       const { pathname, search } = window.location
       // 带上当前路由，登录成功后由登录页按 ?redirect= 回跳（router 守卫本来就写的是这个参数名）。

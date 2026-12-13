@@ -23,4 +23,10 @@ public interface AiExplanationMapper {
                      @Param("answerHash") String answerHash,
                      @Param("content") String content,
                      @Param("model") String model);
+
+    /** 题目内容/答案变更后清理该题的公共共享讲解缓存 */
+    int deletePublicByQuestionId(@Param("questionId") Long questionId);
+
+    /** 题目内容/答案变更后清理该题的用户级讲解缓存 */
+    int deleteByQuestionId(@Param("questionId") Long questionId);
 }

@@ -178,6 +178,7 @@ public class AuthService {
         userMapper.markEmailVerified(userId);
     }
 
+    @Transactional
     public void updateEmail(UpdateEmailRequest request) {
         String email = normalizeEmail(request.getEmail());
         User current = userMapper.selectById(currentUser.getUserId());
@@ -188,11 +189,13 @@ public class AuthService {
         if (other != null && !other.getId().equals(current.getId())) {
             throw new BusinessException(ErrorCode.CONFLICT, "邮箱已被使用");
         }
+        // 频控放在校验之后、写库与发信之前：被限流时不会提前把数据库邮箱改脏
+        if (StringUtils.hasText(email)) {
+            rateLimiter.checkEmailSend(current.getId());
+        }
         userMapper.updateEmail(current.getId(), email);
         current.setEmail(email);
         current.setEmailVerified(false);
-        // 频控放在校验之后、真正发信之前：只拦截会触发发信的请求
-        rateLimiter.checkEmailSend(current.getId());
         sendVerify(current);
     }
 

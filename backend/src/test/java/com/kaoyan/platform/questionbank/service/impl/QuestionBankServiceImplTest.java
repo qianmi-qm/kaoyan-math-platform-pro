@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.ai.service.QuestionExtractionService;
 import com.kaoyan.platform.ai.vo.QuestionExtractResult;
 import com.kaoyan.platform.common.exception.BusinessException;
@@ -58,13 +59,15 @@ class QuestionBankServiceImplTest {
     private QuestionService questionService;
     @Mock
     private QuestionExtractionService questionExtractionService;
+    @Mock
+    private AiExplanationMapper aiExplanationMapper;
 
     private QuestionBankServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new QuestionBankServiceImpl(questionMapper, knowledgePointMapper,
-                questionService, questionExtractionService, new ObjectMapper());
+                questionService, questionExtractionService, aiExplanationMapper, new ObjectMapper());
     }
 
     private QuestionBankSaveDTO dto(int type, String content, List<String> options) {
@@ -169,6 +172,21 @@ class QuestionBankServiceImplTest {
 
         assertEquals(ErrorCode.FORBIDDEN, e.getErrorCode());
         verify(questionMapper, never()).update(any());
+    }
+
+    @Test
+    @DisplayName("修改个人题干或答案 → 清理旧的用户 AI 讲解缓存")
+    void update_contentOrAnswerClearsUserAiExplanationCache() {
+        Question existing = question(5L, USER_ID);
+        existing.setAnalysis("解析");
+        when(questionMapper.selectById(5L)).thenReturn(existing);
+        when(questionMapper.selectByContentHash(any())).thenReturn(existing);
+
+        QuestionBankSaveDTO changed = dto(1, "新题干", List.of("A", "B"));
+        changed.setAnswer("B");
+        service.update(USER_ID, 5L, changed);
+
+        verify(aiExplanationMapper).deleteByQuestionId(5L);
     }
 
     @Test

@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.embedding.EmbeddingIndexService;
+import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.question.dto.QuestionCreateDTO;
@@ -50,13 +51,15 @@ class QuestionServiceImplTest {
     private KnowledgePointMapper knowledgePointMapper;
     @Mock
     private EmbeddingIndexService embeddingIndexService;
+    @Mock
+    private AiExplanationMapper aiExplanationMapper;
 
     private QuestionServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new QuestionServiceImpl(questionMapper, knowledgePointMapper,
-                new ObjectMapper(), embeddingIndexService);
+                new ObjectMapper(), embeddingIndexService, aiExplanationMapper);
     }
 
     private QuestionCreateDTO dto(String content, String options, List<Long> kpIds) {
@@ -167,6 +170,42 @@ class QuestionServiceImplTest {
                 () -> service.update(1L, dto("新题干", null, List.of())));
         assertEquals(ErrorCode.CONFLICT, e.getErrorCode());
         verify(questionMapper, never()).update(any());
+    }
+
+    @Test
+    @DisplayName("修改公共题题干或答案 → 清理旧的公共与个人 AI 讲解缓存")
+    void update_contentOrAnswerClearsAiExplanationCache() {
+        Question existing = question(1L, "旧题干");
+        existing.setAnalysis("旧解析");
+        when(questionMapper.selectById(1L)).thenReturn(existing);
+        when(knowledgePointMapper.selectByIds(List.of())).thenReturn(List.of());
+        when(questionMapper.selectByContentHash(any())).thenReturn(existing);
+        when(questionMapper.selectKpIds(1L)).thenReturn(List.of());
+
+        QuestionCreateDTO changed = dto("新题干", "[\"A\",\"B\"]", List.of());
+        changed.setAnswer("B");
+        service.update(1L, changed);
+
+        verify(aiExplanationMapper).deletePublicByQuestionId(1L);
+        verify(aiExplanationMapper).deleteByQuestionId(1L);
+    }
+
+    @Test
+    @DisplayName("仅修改公共题难度 → 保留现有 AI 讲解缓存不误删")
+    void update_difficultyOnlyKeepsAiExplanationCache() {
+        Question existing = question(1L, "题干");
+        existing.setAnalysis("解析");
+        when(questionMapper.selectById(1L)).thenReturn(existing);
+        when(knowledgePointMapper.selectByIds(List.of())).thenReturn(List.of());
+        when(questionMapper.selectByContentHash(any())).thenReturn(existing);
+        when(questionMapper.selectKpIds(1L)).thenReturn(List.of());
+
+        QuestionCreateDTO sameContent = dto("题干", "[\"A\",\"B\"]", List.of());
+        sameContent.setDifficulty(3);
+        service.update(1L, sameContent);
+
+        verify(aiExplanationMapper, never()).deletePublicByQuestionId(anyLong());
+        verify(aiExplanationMapper, never()).deleteByQuestionId(anyLong());
     }
 
     // ---------------- 查询 ----------------

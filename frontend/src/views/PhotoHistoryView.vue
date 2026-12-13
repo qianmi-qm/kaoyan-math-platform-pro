@@ -91,7 +91,10 @@ async function toggleFavorite(record) {
     const updated = await api.photoFavorite(record.id, !record.favorite)
     record.favorite = updated.favorite
     if (selected.value?.id === record.id) selected.value.favorite = updated.favorite
-    if (tab.value === 'favorite' && !updated.favorite) await load()
+    if (tab.value === 'favorite' && !updated.favorite) {
+      if (records.value.length === 1 && page.value > 1) page.value--
+      await load()
+    }
   } catch (e) {
     error.value = e.message
   } finally {
@@ -107,6 +110,7 @@ async function remove(record) {
   try {
     await api.photoHistoryDelete(record.id)
     if (selected.value?.id === record.id) selected.value = null
+    if (records.value.length === 1 && page.value > 1) page.value--
     await load()
   } catch (e) {
     error.value = e.message

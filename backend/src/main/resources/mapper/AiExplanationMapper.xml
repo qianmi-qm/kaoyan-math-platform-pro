@@ -46,4 +46,12 @@
       model = incoming.model,
       updated_at = CURRENT_TIMESTAMP
   </insert>
+
+  <delete id="deletePublicByQuestionId">
+    DELETE FROM ai_explanation_public WHERE question_id = #{questionId}
+  </delete>
+
+  <delete id="deleteByQuestionId">
+    DELETE FROM ai_explanation WHERE question_id = #{questionId}
+  </delete>
 </mapper>

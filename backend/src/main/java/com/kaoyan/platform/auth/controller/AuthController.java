@@ -131,19 +131,24 @@ public class AuthController {
         return remote;
     }
 
-    /** 回环地址 + 私有网段（Docker 桥接 172.16/12，常见 overlay 10/8、192.168/16） */
+    /** 回环地址 + 私有网段（兼容 IPv6 回环与 IPv4-mapped IPv6 如 ::ffff:172.18.0.2） */
     private boolean isTrustedProxy(String addr) {
         if (addr == null || addr.isBlank()) {
             return false;
         }
-        if ("::1".equals(addr) || addr.startsWith("127.")) {
+        String normalized = addr.trim().toLowerCase(java.util.Locale.ROOT);
+        if (normalized.startsWith("::ffff:")) {
+            normalized = normalized.substring(7);
+        }
+        if ("::1".equals(normalized) || "0:0:0:0:0:0:0:1".equals(normalized)
+                || normalized.startsWith("127.")) {
             return true;
         }
-        if (addr.startsWith("10.") || addr.startsWith("192.168.")) {
+        if (normalized.startsWith("10.") || normalized.startsWith("192.168.")) {
             return true;
         }
-        if (addr.startsWith("172.")) {
-            String[] parts = addr.split("\\.");
+        if (normalized.startsWith("172.")) {
+            String[] parts = normalized.split("\\.");
             try {
                 int second = Integer.parseInt(parts[1]);
                 return second >= 16 && second <= 31;

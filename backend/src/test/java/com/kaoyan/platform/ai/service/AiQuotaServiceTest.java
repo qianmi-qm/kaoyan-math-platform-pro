@@ -263,4 +263,27 @@ class AiQuotaServiceTest {
         verify(usageMapper, never()).tryConsume(1L, weekStart, 10);
         verify(bonusMapper, never()).tryConsume(1L);
     }
+
+    @Test
+    @DisplayName("公共题首次生成：仅占用全站每日预算，不扣个人免费池/扩展池，退款也只退全站计数")
+    void globalOnlyConsumesAndRefundsOnlyGlobalBudget() {
+        AiQuotaService capped = new AiQuotaService(usageMapper, bonusMapper, redis, clock, 10, 100, 25);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(globalKey)).thenReturn("3");
+        when(valueOps.increment(globalKey)).thenReturn(4L);
+        when(valueOps.decrement(globalKey)).thenReturn(3L);
+
+        AiQuotaService.QuotaTicket ticket = capped.tryConsumeGlobalOnly();
+
+        assertEquals(AiQuotaService.Pool.GLOBAL_ONLY, ticket.pool());
+        verify(valueOps).increment(globalKey);
+        verify(usageMapper, never()).tryConsume(any(), any(), eq(10));
+        verify(bonusMapper, never()).tryConsume(any());
+
+        capped.refund(1L, ticket);
+
+        verify(valueOps).decrement(globalKey);
+        verify(usageMapper, never()).refund(any(), any());
+        verify(bonusMapper, never()).refund(any());
+    }
 }

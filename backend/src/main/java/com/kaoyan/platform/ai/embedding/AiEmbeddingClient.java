@@ -80,7 +80,8 @@ public class AiEmbeddingClient {
 
         JsonNode response;
         try {
-            response = builder.baseUrl(baseUrl)
+            response = builder.clone()
+                    .baseUrl(baseUrl)
                     .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + resolveApiKey())
                     .build()
                     .post()
@@ -105,7 +106,8 @@ public class AiEmbeddingClient {
         if (data == null || !data.isArray() || data.size() != slice.size()) {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "向量服务返回条数不匹配");
         }
-        List<float[]> vectors = new ArrayList<>(slice.size());
+        float[][] ordered = new float[slice.size()][];
+        int seq = 0;
         for (JsonNode item : data) {
             JsonNode embedding = item.path("embedding");
             if (!embedding.isArray() || embedding.isEmpty()) {
@@ -120,9 +122,14 @@ public class AiEmbeddingClient {
                 throw new BusinessException(ErrorCode.SYSTEM_ERROR,
                         "向量维度不符：期望 " + cfg.getDim() + "，实际 " + vector.length);
             }
-            vectors.add(normalize(vector));
+            int idx = item.has("index") && item.get("index").isInt() ? item.get("index").asInt() : seq;
+            if (idx < 0 || idx >= ordered.length || ordered[idx] != null) {
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "向量服务返回索引异常");
+            }
+            ordered[idx] = normalize(vector);
+            seq++;
         }
-        return vectors;
+        return java.util.Arrays.asList(ordered);
     }
 
     private String resolveBaseUrl() {

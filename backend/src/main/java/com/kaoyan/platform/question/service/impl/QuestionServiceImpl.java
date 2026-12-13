@@ -6,6 +6,7 @@ import com.alibaba.excel.event.AnalysisEventListener;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kaoyan.platform.ai.embedding.EmbeddingIndexService;
+import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.common.result.PageVO;
@@ -45,15 +46,18 @@ public class QuestionServiceImpl implements QuestionService {
     private final KnowledgePointMapper knowledgePointMapper;
     private final ObjectMapper objectMapper;
     private final EmbeddingIndexService embeddingIndexService;
+    private final AiExplanationMapper aiExplanationMapper;
 
     public QuestionServiceImpl(QuestionMapper questionMapper,
                                KnowledgePointMapper knowledgePointMapper,
                                ObjectMapper objectMapper,
-                               EmbeddingIndexService embeddingIndexService) {
+                               EmbeddingIndexService embeddingIndexService,
+                               AiExplanationMapper aiExplanationMapper) {
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
         this.objectMapper = objectMapper;
         this.embeddingIndexService = embeddingIndexService;
+        this.aiExplanationMapper = aiExplanationMapper;
     }
 
     /**
@@ -124,6 +128,11 @@ public class QuestionServiceImpl implements QuestionService {
             throw new BusinessException(ErrorCode.CONFLICT, "题目已存在（题干重复）");
         }
 
+        boolean explanationStale = !Objects.equals(existing.getContent(), dto.getContent())
+                || !Objects.equals(existing.getOptions(), dto.getOptions())
+                || !Objects.equals(existing.getAnswer(), dto.getAnswer())
+                || !Objects.equals(existing.getAnalysis(), dto.getAnalysis());
+
         existing.setType(dto.getType());
         existing.setContent(dto.getContent());
         existing.setOptions(dto.getOptions());
@@ -135,6 +144,10 @@ public class QuestionServiceImpl implements QuestionService {
         questionMapper.deleteQuestionKp(id);
         for (Long kpId : kpIds) {
             questionMapper.insertQuestionKp(id, kpId);
+        }
+        if (explanationStale) {
+            aiExplanationMapper.deletePublicByQuestionId(id);
+            aiExplanationMapper.deleteByQuestionId(id);
         }
         indexAfterCommit(id);
         return detail(id);

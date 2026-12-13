@@ -51,7 +51,7 @@ const photoEmpty = computed(() => {
 // 编辑框里显示的是 LaTeX 源码，光看源码容易误以为"乱码"，这里给一个实时渲染预览
 const contentPreview = computed(() => {
   const text = (form.content || '').trim()
-  if (!text || !text.includes('$')) return ''
+  if (!text || (!text.includes('$') && !text.includes('\\(') && !text.includes('\\['))) return ''
   return renderMath(text)
 })
 

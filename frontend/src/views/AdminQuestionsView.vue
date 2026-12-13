@@ -66,7 +66,10 @@ async function edit(q) {
 async function submit() {
   error.value = ''
   message.value = ''
-  const kpIds = form.kpIds.split(',').map(x => Number(x.trim())).filter(Boolean)
+  const kpIds = form.kpIds
+    .split(/[,，]/)
+    .map(x => Number(x.trim()))
+    .filter(n => Number.isInteger(n) && n > 0)
   if (!kpIds.length) {
     error.value = '至少填一个知识点 id'
     return

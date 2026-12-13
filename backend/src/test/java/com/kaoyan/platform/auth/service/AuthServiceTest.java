@@ -3,7 +3,11 @@ package com.kaoyan.platform.auth.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -12,6 +16,7 @@ import com.kaoyan.platform.auth.dto.ChangePasswordRequest;
 import com.kaoyan.platform.auth.dto.LoginRequest;
 import com.kaoyan.platform.auth.dto.RefreshRequest;
 import com.kaoyan.platform.auth.dto.RegisterRequest;
+import com.kaoyan.platform.auth.dto.UpdateEmailRequest;
 import com.kaoyan.platform.auth.security.JwtService;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
@@ -158,5 +163,26 @@ class AuthServiceTest {
         service.changePassword(request);
 
         verify(userMapper).updatePasswordHash(2L, "new-hash");
+    }
+
+    @Test
+    @DisplayName("修改邮箱触发频控：直接拒绝，不提前改脏数据库邮箱")
+    void updateEmailRateLimitedDoesNotMutateDatabase() {
+        User user = new User();
+        user.setId(2L);
+        user.setEmail("old@example.com");
+        when(currentUser.getUserId()).thenReturn(2L);
+        when(userMapper.selectById(2L)).thenReturn(user);
+        when(userMapper.selectByEmail("new@example.com")).thenReturn(null);
+        doThrow(new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "发送过于频繁"))
+                .when(rateLimiter).checkEmailSend(2L);
+
+        UpdateEmailRequest request = new UpdateEmailRequest();
+        request.setEmail("new@example.com");
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.updateEmail(request));
+        assertEquals(ErrorCode.TOO_MANY_REQUESTS, e.getErrorCode());
+        verify(userMapper, never()).updateEmail(anyLong(), anyString());
     }
 }

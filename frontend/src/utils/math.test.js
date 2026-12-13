@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderMath } from './math.js'
+import { renderAnswer, renderMath } from './math.js'
 
 /**
  * renderMath 是唯一把"后端/AI 返回的字符串"变成 HTML 的地方，
@@ -58,5 +58,25 @@ describe('renderMath', () => {
     const html = renderMath('a < b & c > d')
     expect(html).not.toContain('<b')
     expect(html).toContain('&amp;')
+  })
+
+  it('markdown 模式在 DOMPurify 之前渲染加粗与换行，且不破坏公式块', () => {
+    const html = renderMath('**步骤 1**\n计算 $$\\frac{1}{2}$$\n<img src=x onerror=alert(1)>', { markdown: true })
+    expect(html).toContain('<strong>步骤 1</strong>')
+    expect(html).toContain('<br>')
+    expect(html).toContain('katex-display')
+    expect(html).not.toContain('<img')
+  })
+
+  it('renderAnswer 不对已有 $ 的答案二次包裹，裸 LaTeX 自动补 $', () => {
+    const wrapped = renderAnswer('$\\frac{1}{2}$')
+    expect(wrapped).toContain('katex')
+    expect(wrapped).not.toContain('katex-display')
+
+    const bare = renderAnswer('\\frac{1}{2}')
+    expect(bare).toContain('katex')
+
+    const cn = renderAnswer('收敛')
+    expect(cn).toBe('收敛')
   })
 })

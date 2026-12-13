@@ -122,6 +122,10 @@ public class AiExplanationService {
                 sendError(emitter, "做题记录不存在");
                 return;
             }
+            if (record.getSubmittedAt() == null) {
+                sendError(emitter, "请先提交答案后再查看 AI 讲解");
+                return;
+            }
             Question question = questionMapper.selectById(record.getQuestionId());
             if (question == null) {
                 sendError(emitter, "题目不存在");
@@ -202,7 +206,11 @@ public class AiExplanationService {
                 }
             }
 
-            AiQuotaService.QuotaTicket ticket = quotaService.tryConsume(userId);
+            // 公共题首次在线生成只占全站每日兜底预算，不扣首个查看用户的个人池；
+            // 个人题按正常流程扣减用户每周免费/扩展池
+            AiQuotaService.QuotaTicket ticket = sharePublicCache
+                    ? quotaService.tryConsumeGlobalOnly()
+                    : quotaService.tryConsume(userId);
             if (ticket == null) {
                 acquiredRelease.run();
                 sendError(emitter, "本周免费次数已用完，输入兑换码可继续使用");
@@ -246,7 +254,9 @@ public class AiExplanationService {
                 if (answer.length() > 0) {
                     String content = answer.toString();
                     save(record, question, answerHash, content, model, sharePublicCache);
-                    quotaService.addTokens(userId, ticket.weekStart(), estimateTokens(prompt, content));
+                    if (ticket.pool() != AiQuotaService.Pool.GLOBAL_ONLY) {
+                        quotaService.addTokens(userId, ticket.weekStart(), estimateTokens(prompt, content));
+                    }
                     finish(emitter);
                 } else {
                     refundQuota(userId, ticket, refunded);
@@ -296,8 +306,10 @@ public class AiExplanationService {
                             streamText(fallback, emitter);
                         } else {
                             // 已输出部分内容：上游 token 已计费，补记消耗但不污染缓存，末尾附参考解析兜底
-                            quotaService.addTokens(userId, ticket.weekStart(),
-                                    estimateTokens(prompt, answer.toString()));
+                            if (ticket.pool() != AiQuotaService.Pool.GLOBAL_ONLY) {
+                                quotaService.addTokens(userId, ticket.weekStart(),
+                                        estimateTokens(prompt, answer.toString()));
+                            }
                             send(emitter, "\n\n（AI 中断，先看参考解析）\n" + fallback);
                             finish(emitter);
                         }

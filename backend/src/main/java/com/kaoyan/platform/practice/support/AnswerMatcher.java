@@ -41,7 +41,8 @@ public final class AnswerMatcher {
         Matcher frac = FRAC.matcher(text);
         StringBuffer buffer = new StringBuffer();
         while (frac.find()) {
-            frac.appendReplacement(buffer, frac.group(1) + "/" + frac.group(2));
+            frac.appendReplacement(buffer,
+                    Matcher.quoteReplacement(frac.group(1) + "/" + frac.group(2)));
         }
         frac.appendTail(buffer);
         return buffer.toString()

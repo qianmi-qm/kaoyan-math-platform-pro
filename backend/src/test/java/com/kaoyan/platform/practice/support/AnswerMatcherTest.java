@@ -30,4 +30,14 @@ class AnswerMatcherTest {
         assertTrue(AnswerMatcher.matches("1/2", "$\\frac{1}{2}$"));
         assertTrue(AnswerMatcher.matches("\\dfrac{3}{2}", "1.5"));
     }
+
+    @Test
+    @DisplayName("填空题：分数内含反斜杠或美元符号不抛正则异常且保留符号")
+    void matchesFractionWithLatexSymbolOrSpecialChars() {
+        assertTrue(AnswerMatcher.matches("\\frac{\\pi}{2}", "\\pi/2"));
+        assertFalse(AnswerMatcher.matches("\\frac{\\pi}{2}", "pi/2"));
+        assertTrue(AnswerMatcher.matches("1/2", "\\frac{$1}{2}"));
+        assertFalse(AnswerMatcher.matches("1/2", "\\frac{$9}{2}"));
+        assertFalse(AnswerMatcher.matches("1/2", "\\frac{1}{\\}"));
+    }
 }

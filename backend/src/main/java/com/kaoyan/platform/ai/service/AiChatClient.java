@@ -25,7 +25,9 @@ public class AiChatClient {
     }
 
     public WebClient webClient(String baseUrl, String apiKey) {
-        return builder.baseUrl(baseUrl)
+        // 必须 clone：WebClient.Builder 可变且非线程安全，直接改共享 builder 会导致并发下串改 Authorization 头
+        return builder.clone()
+                .baseUrl(baseUrl)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                 .build();
     }

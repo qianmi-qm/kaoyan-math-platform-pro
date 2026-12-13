@@ -191,10 +191,13 @@ public class ReportServiceImpl implements ReportService {
         return report;
     }
 
-    /** 一天内同一题做了多次只取最后一次，避免同一道题重复计入知识点掌握度 */
+    /** 一天内同一题做了多次只取最后一次已提交记录，避免后开的未交卷记录覆盖掉先前已提交的掌握度 */
     private Map<Long, PracticeRecord> latestPerQuestion(Long userId, LocalDate date) {
         Map<Long, PracticeRecord> latest = new LinkedHashMap<>();
         for (PracticeRecord record : practiceRecordMapper.selectByUserAndDate(userId, date)) {
+            if (record.getSubmittedAt() == null) {
+                continue;
+            }
             PracticeRecord current = latest.get(record.getQuestionId());
             if (current == null || record.getId() > current.getId()) {
                 latest.put(record.getQuestionId(), record);

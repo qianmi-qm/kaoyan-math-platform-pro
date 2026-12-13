@@ -30,8 +30,8 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  * 题库录入只需要题干/选项/答案/难度，解析必须留空由用户自己填。两条路径混用提示词
  * 会把解析文字带进用户题库，所以这里单独一条链路，只共用视觉 provider 客户端。
  *
- * <p>识图次数与拍照搜题共用同一套日计数（AiQuotaService.tryConsumePhoto）：
- * 两个入口展示的是同一个剩余次数，用户不会因为"这里扣了那里没扣"而困惑。
+ * <p>识图次数走独立的每日计数（AiQuotaService.tryConsumePhoto，与拍照搜题的每周讲解配额隔离）：
+ * 先抢本地并发信号量再扣 Redis 计数，避免并发满员被拒时多走一次 Redis 扣减与回退。
  */
 @Service
 public class QuestionExtractionService {
@@ -63,27 +63,27 @@ public class QuestionExtractionService {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "拍照识别未配置视觉模型（请设置 ZHIPU_API_KEY 或 AI_VISION_API_KEY / AI_VISION_BASE_URL）");
         }
-        if (!quotaService.tryConsumePhoto(userId)) {
-            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
-                    "今日识图次数已用完，明天再来");
-        }
-
-        // 拿不到许可立刻失败，避免请求堆在 Tomcat 线程上等模型
+        // 先抢本地并发许可再扣 Redis 计数：最便宜、可逆的操作放前面，避免满员被拒时多做一次扣减和退款
         if (!permits.tryAcquire()) {
-            quotaService.refundPhoto(userId);
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
                     "当前识别题目人数较多，请稍后再试");
         }
         try {
-            JsonNode response = callVision(provider, image);
-            return parse(response);
-        } catch (BusinessException e) {
-            quotaService.refundPhoto(userId);
-            throw e;
-        } catch (Exception e) {
-            quotaService.refundPhoto(userId);
-            log.warn("题库拍照识别失败：{}", e.getMessage());
-            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "题目识别失败，请稍后重试");
+            if (!quotaService.tryConsumePhoto(userId)) {
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
+                        "今日识图次数已用完，明天再来");
+            }
+            try {
+                JsonNode response = callVision(provider, image);
+                return parse(response);
+            } catch (BusinessException e) {
+                quotaService.refundPhoto(userId);
+                throw e;
+            } catch (Exception e) {
+                quotaService.refundPhoto(userId);
+                log.warn("题库拍照识别失败：{}", e.getMessage());
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "题目识别失败，请稍后重试");
+            }
         } finally {
             permits.release();
         }

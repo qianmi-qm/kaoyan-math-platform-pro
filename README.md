@@ -17,7 +17,7 @@ Spring Boot 3.2 + MyBatis + MySQL 8 + Redis 7 + Vue 3 的考研高等数学刷�
 | **MCP 只读服务** | JSON-RPC 2.0 端点 `/api/mcp`，暴露 `query_my_mastery` / `query_review_plan` 两个只读工具；复用 JWT 鉴权（`userId` 仅取自 `SecurityContext`），单用户 30 次/分限流 |
 | **认证与安全** | JWT（access 2h + refresh 7d 单次轮换）+ `token_version` 改密/登出即时撤销 + BCrypt 慢哈希 + Redis 登录/注册多维度限流 + DOMPurify 防 XSS |
 | **复习调度与分析** | DSR（Difficulty / Stability / Retrievability）间隔重复调度模型（180 天毕业阈值）；当天实时计算 + 历史快照日报 + 7/30/90 天综合掌握度分析 |
-| **部署与测试** | Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份，JVM 384M / InnoDB 256M 适配 2C2G）；后端 JUnit 5 单测 + 前端 42 Vitest + 3 Playwright E2E |
+| **部署与测试** | Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份，JVM 384M / InnoDB 256M 适配 2C2G）；后端 184 JUnit 5 单测 + 前端 45 Vitest + 3 Playwright E2E |
 
 ## 运行
 

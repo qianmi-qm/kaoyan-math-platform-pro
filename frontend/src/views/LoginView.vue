@@ -42,10 +42,16 @@ async function submit() {
       ? await api.login(payload)
       : await api.register(payload)
     setAuth(data)
-    const redirect = typeof route.query.redirect === 'string'
-      ? route.query.redirect
+    const rawRedirect = typeof route.query.redirect === 'string'
+      ? route.query.redirect.trim()
+      : ''
+    // 只允许站内单斜杠相对路径，防止 //evil.com 等协议相对开放重定向
+    const safeRedirect = rawRedirect.startsWith('/')
+      && !rawRedirect.startsWith('//')
+      && !rawRedirect.startsWith('/login')
+      ? rawRedirect
       : '/bank'
-    router.replace(redirect === '/login' ? '/bank' : redirect)
+    router.replace(safeRedirect)
   } catch (e) {
     error.value = e.message || '登录失败，请稍后重试'
   } finally {

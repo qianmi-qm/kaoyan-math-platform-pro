@@ -125,7 +125,7 @@ onMounted(() => { loadReviews(); loadStats() })
           <div
             v-for="(sc, i) in stats.stageCounts"
             :key="sc.stage"
-            :class="STAGE_COLORS[i]"
+            :class="STAGE_COLORS[i % STAGE_COLORS.length]"
             :style="{ width: stagePercent(sc) + '%' }"
             :title="`第 ${sc.stage + 1} 阶段：${sc.count} 题`"
           ></div>

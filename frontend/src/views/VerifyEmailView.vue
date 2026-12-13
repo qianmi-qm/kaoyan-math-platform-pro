@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
+import { authState, isLoggedIn, updateUser } from '../auth'
 
 const router = useRouter()
 const route = useRoute()
@@ -18,6 +19,9 @@ onMounted(async () => {
     await api.verifyEmail({ token })
     ok.value = true
     status.value = '邮箱验证成功'
+    if (authState.user) {
+      updateUser({ emailVerified: true })
+    }
   } catch (e) {
     status.value = e.message
   }
@@ -41,7 +45,9 @@ onMounted(async () => {
         </div>
         <h1 class="mt-4 text-2xl font-bold tracking-tight text-slate-900">邮箱验证</h1>
         <p class="mt-2 text-sm" :class="ok ? 'text-emerald-600' : 'text-slate-500'">{{ status }}</p>
-        <button class="btn-secondary mt-6 w-full" @click="router.replace('/login')">返回登录</button>
+        <button class="btn-secondary mt-6 w-full" @click="router.replace(isLoggedIn() ? '/bank' : '/login')">
+          {{ isLoggedIn() ? '进入学习空间' : '返回登录' }}
+        </button>
       </div>
     </div>
   </div>

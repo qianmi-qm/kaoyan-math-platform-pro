@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { authState, clearAuth, setAuth } from '../auth.js'
 import { http } from './index.js'
 
 /**
@@ -12,6 +13,7 @@ describe('api 响应拦截器', () => {
 
   afterEach(() => {
     http.defaults.adapter = originalAdapter
+    clearAuth()
   })
 
   it('HTTP 200 但业务码非 0：Error 上带 code', async () => {
@@ -45,5 +47,23 @@ describe('api 响应拦截器', () => {
       code: 4291,
       message: '本周免费次数已用完',
     })
+  })
+
+  it('修改密码输错原密码返回 401：原样报错，不清空当前登录态', async () => {
+    setAuth({ token: 'tok-live', refreshToken: 'ref-live', userId: 1, username: 'u', role: 'USER' })
+    http.defaults.adapter = async (config) => {
+      const error = new Error('Request failed with status code 401')
+      error.config = config
+      error.response = {
+        status: 401,
+        data: { code: 4010, message: '原密码错误' },
+        headers: {},
+      }
+      throw error
+    }
+
+    await expect(http.post('/auth/password', { oldPassword: 'bad', newPassword: 'new' }))
+      .rejects.toMatchObject({ code: 4010, message: '原密码错误' })
+    expect(authState.token).toBe('tok-live')
   })
 })
