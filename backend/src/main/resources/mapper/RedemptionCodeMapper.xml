@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.kaoyan.platform.ai.mapper.RedemptionCodeMapper">
+
+  <resultMap id="codeMap" type="com.kaoyan.platform.ai.entity.RedemptionCode">
+    <id property="id" column="id"/>
+    <result property="code" column="code"/>
+    <result property="times" column="times"/>
+    <result property="status" column="status"/>
+    <result property="redeemedBy" column="redeemed_by"/>
+    <result property="redeemedAt" column="redeemed_at"/>
+    <result property="createdBy" column="created_by"/>
+    <result property="createdAt" column="created_at"/>
+  </resultMap>
+
+  <sql id="cols">id, code, times, status, redeemed_by, redeemed_at, created_by, created_at</sql>
+
+  <insert id="insertIgnore">
+    INSERT IGNORE INTO redemption_code (code, times, created_by)
+    VALUES (#{code}, #{times}, #{createdBy})
+  </insert>
+
+  <select id="selectByCode" resultMap="codeMap">
+    SELECT <include refid="cols"/> FROM redemption_code WHERE code = #{code}
+  </select>
+
+  <!-- 状态写进 WHERE：两个人同时兑同一张码，只有一个能更新成功 -->
+  <update id="markRedeemed">
+    UPDATE redemption_code
+    SET status = 1, redeemed_by = #{userId}, redeemed_at = #{at}
+    WHERE code = #{code} AND status = 0
+  </update>
+
+  <select id="selectList" resultMap="codeMap">
+    SELECT <include refid="cols"/> FROM redemption_code
+    <where>
+      <if test="status != null">status = #{status}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+</mapper>

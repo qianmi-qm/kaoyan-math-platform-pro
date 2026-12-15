@@ -1,61 +1,23 @@
-# 考研高等数学学习平台（v1）
+# 千米考研 · 考研高等数学智能学习平台
 
-Spring Boot 3 + MyBatis + MySQL + Vue 3 的学习平台。v1 已完成：L1～L6 全部落地，25 个验收测试全绿（4 冒烟 + 10 掌握度 + 8 复习调度 + 1 mapper XML + 2 练习服务回归），并用临时 MySQL 8 + 后端 jar + Vite 代理走通了"建知识点 → 录题 / Excel 导入 → 练习判分 → 日报 / 掌握度 → 艾宾浩斯复习"全链路；`docker compose up -d --build` 三容器也实际启动验证通过。
+> **声明**：本项目为个人学习与技术演示项目，所有功能（含兑换码/卡密模块）仅作并发控制与配额治理功能测试，不涉及任何收费。
 
-> 当前进度（2026-10-18）：v1 功能完成；本地联调与 Docker Compose 三容器联调均通过（本机 3306 被占用，Compose 用 `MYSQL_PORT=3307`）；压测已有本机基线；下一步是 v2（Redis 报告缓存、大模型 SSE 讲解）。详细记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
->
-> 面试版使用说明（3 分钟演示脚本 + 10 个追问 + 简历 bullet）见 [`docs/INTERVIEW.md`](docs/INTERVIEW.md)。
+Spring Boot 3.2 + MyBatis + MySQL 8 + Redis 7 + Vue 3 的考研高等数学刷题与 AI 讲解平台，覆盖 **JWT 双 Token 认证与多用户隔离、题库与个人题库管理、DSR 间隔复习调度、学习分析日报与趋势、DeepSeek SSE 流式错题讲解、GLM-4V 拍照搜题与录题、内存向量语义召回、只读 MCP 工具端点、三层 AI 配额与兑换码额度管理**，支持 Docker Compose 五容器一键部署（2C2G 单机实测运行）。
 
-配套设计文档：《v1 方案与分层学习路线图》（本地 `kaoyan-math-v1-plan`，未随仓库发布）
+> 架构与工程文档：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（系统架构与取舍）、[`docs/CODE_TOUR.md`](docs/CODE_TOUR.md)（核心主链路）、[`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)（架构决策日志）、[`docs/AI_EVAL.md`](docs/AI_EVAL.md)（AI 拍照搜题评测基线）、[`docs/V3.md`](docs/V3.md)（认证与多用户设计）、[`deploy/README.md`](deploy/README.md)（2C2G 上线部署手册）。
 
-## 验收基线（当前）
+## 核心能力与工程基线
 
-| 检查项 | 当前结果 |
-|--------|----------|
-| `mvn compile` | BUILD SUCCESS |
-| `SkeletonSmokeTest`（4 个用例） | 全绿 |
-| `MasteryCalculatorTest`（10 个用例） | 全绿 |
-| `EbbinghausSchedulerTest`（8 个用例） | 全绿 |
-| `mvn test` | 25/25 通过 |
-| L1～L5 业务接口 | 可用（知识点树 / 题库 / 练习 / 报告 / 复习） |
-| 本地联调（L1～L6） | 通过（见 `docs/VERIFICATION.md`） |
-| Docker Compose | 三容器 `up` 验证通过（3307 / 8080 / 5173） |
-
-红灯不是缺陷，是完成定义——现在 25 个测试已经全部转绿。
-
-## 验证记录（2026-10-18）
-
-完整命令与返回见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。摘要：
-
-| 项 | 结果 |
-|----|------|
-| 单元测试 | 25/25 通过 |
-| L1 知识点树 | 3 个根节点 / 6 个知识点 |
-| L2 题库 | 手动录入 4 题；Excel 导入 3 行 → 2 入库 + 1 重复；重复导入 0 入库 + 3 重复 |
-| L3 练习 | 4 条记录，服务端计时 2～3s，判分与自评正常 |
-| L4 日报 | 4 题 / 对 3 / 正确率 75% / 平均 2s，掌握度与区间查询正常 |
-| L5 复习 | 答错入队；记住 → stage 1、+2 天；忘了 → stage 0、+1 天 |
-| L6 前端 | `vite build` 通过；dev server + `/api` 代理联调通过 |
-| L7 部署 | `docker compose up -d --build` 三容器验证通过 |
-| 压测（本机单实例） | 题库列表 342 QPS / p95 260ms；知识点树 1579 QPS / p95 27ms；日报快照 1317 QPS / p95 17ms |
-
-## 怎么学（六步闭环）
-
-L1～L5 已完成，下表保留作为复习参考；v2 是下一阶段。
-
-对每一层：读契约（接口 javadoc / 测试）→ 合卷实现 → 跑测试验收 → 与 AI 生成的参考实现对比 → 记决策日志。
-
-| 层 | 范围 | 完成标志 | 主要文件 |
-|----|------|----------|----------|
-| L1 | 数据模型：DDL 已给，自己补 resultMap 与知识点点树 | 知识点树接口可用 | `db/schema.sql`、`KnowledgePoint*` |
-| L2 | 题库：录入 / 分页 / Excel 导入 | `QuestionServiceImpl` 全部方法可用 | `question/**`、`QuestionMapper.xml` |
-| L3 | 练习：选题 / 服务端计时 / 判分 | 练习三接口可用 | `practice/**` |
-| L4 | 报告：聚合 SQL + 掌握度 | `MasteryCalculatorTest` 全绿 | `report/domain`、`ReportServiceImpl` |
-| L5 | 复习：艾宾浩斯调度 | `EbbinghausSchedulerTest` 全绿 + 三接口可用 | `review/**` |
-| L6 | 前端：四页面 + KaTeX + ECharts | 走通"导入→练习→报告→复习" | `frontend/src/views/**` |
-| L7 | 工程收尾：README / 压测数字 / 简历 bullet | `docker compose up -d --build` 三容器跑通 | 全仓库 |
-
-每层的实现提示都写在对应 Service 接口的 javadoc 和 Mapper XML 注释里。
+| 模块 | 实现说明 |
+|------|----------|
+| **AI 流式讲解** | OpenAI 兼容 SSE 流式输出；有界线程池（核心 4 / 最大 8 / 队列 32 / `AbortPolicy`）防长连接排队；「公共共享缓存 → 用户缓存 → 模型 → 参考解析」多级降级；UUID + Lua 原子删锁防并发击穿重复扣减额度 |
+| **成本与配额治理** | 三层配额（每周免费 10 次 + 兑换码扩展池 + 全站每日上限）+ 单条条件 `UPDATE` 原子扣减 + 扣减凭证快照（支持跨周/跨日准确返还额度）+ 公共题预热缓存 |
+| **拍照搜题与录题** | 视觉模型直读图片（不落盘、文件头魔数校验、`Semaphore(4)` 并发保护）；`ModelJsonRepair` 字符上下文容错修复 LaTeX 与 JSON 转义冲突；答案缺失自动文本模型补算 |
+| **语义召回与查重** | 1024 维 Embedding 进程内向量索引（L2 归一化暴力点积 <1ms），相似题推荐采用 `0.85 × 余弦 + 0.15 × 知识点重合` 精排，拍照查重按纯余弦阈值判定 |
+| **MCP 只读服务** | JSON-RPC 2.0 端点 `/api/mcp`，暴露 `query_my_mastery` / `query_review_plan` 两个只读工具；复用 JWT 鉴权（`userId` 仅取自 `SecurityContext`），单用户 30 次/分限流 |
+| **认证与安全** | JWT（access 2h + refresh 7d 单次轮换）+ `token_version` 改密/登出即时撤销 + BCrypt 慢哈希 + Redis 登录/注册多维度限流 + DOMPurify 防 XSS |
+| **复习调度与分析** | DSR（Difficulty / Stability / Retrievability）间隔重复调度模型（180 天毕业阈值）；当天实时计算 + 历史快照日报 + 7/30/90 天综合掌握度分析 |
+| **部署与测试** | Docker Compose 五容器（MySQL / Redis / 后端 / 前端 / 每日备份，JVM 384M / InnoDB 256M 适配 2C2G）；后端 184 JUnit 5 单测 + 前端 45 Vitest + 3 Playwright E2E |
 
 ## 运行
 
@@ -65,12 +27,25 @@ L1～L5 已完成，下表保留作为复习参考；v2 是下一阶段。
 docker compose up -d --build
 # 前端 http://localhost:5173
 # 后端 http://localhost:8080  Swagger http://localhost:8080/swagger-ui.html
+# Redis 只在 compose 内部使用（6379，不映射宿主）
 # MySQL 默认映射宿主 3306（root/root）；公网/共享环境建议：
-#   cp .env.example .env && 修改 MYSQL_ROOT_PASSWORD
+#   cp .env.example .env && 修改 MYSQL_ROOT_PASSWORD / JWT_SECRET
+# JWT_SECRET 无默认值，且示例值会被启动校验拒绝
+# access token 默认 2h，refresh token 默认 7d；可用 JWT_EXPIRE_HOURS / JWT_REFRESH_DAYS 调整
+# 本地演示需显式设 DEMO_USER_ENABLED=true + 非默认 DEMO_USER_PASSWORD；默认关闭
+# 生产设置 ADMIN_USERNAME / ADMIN_PASSWORD 创建独立管理员；ADMIN_REQUIRED=true 时缺失会启动失败
+# 默认不会覆盖管理员在页面改过的密码；需要 env 轮换时设 ADMIN_PASSWORD_FORCE=true
+# 演示账号由部署者配置，不再是固定的 learner123
+# AI 讲解可选：在 .env 填 AI_API_KEY；不填则自动降级为参考解析
+# 拍照搜题需要另行配置 AI_VISION_API_KEY / AI_VISION_BASE_URL / AI_VISION_MODEL
+# 免费额度：AI_FREE_QUOTA_PER_WEEK（默认 10，每周一重置）；用完靠卡密兑换
+# 全站兜底：AI_GLOBAL_DAILY_LIMIT（默认 300 次/天，所有用户合计）
+# 演示兑换码：管理员登录 → /admin/codes 生成测试码 → 页面输入兑换（仅作功能测试，不涉及任何收费）
 # 本机 3306 已被占用时（常见）：
 #   MYSQL_PORT=3307 docker compose up -d --build
 # schema 变更后需要重建数据库卷（会清空数据）：
 #   docker compose down -v && docker compose up -d --build
+# 注意：v2 answer_hash 与 v3 password_hash 都已内置启动迁移，通常不需要清库
 
 # 构建需要代理时（可选）：把 HTTP_PROXY / HTTPS_PROXY / MAVEN_OPTS 作为 build args 传入，
 # 其中 Maven 还需要 MAVEN_OPTS 里的 -Dhttps.proxyHost / -Dhttps.proxyPort。
@@ -78,10 +53,12 @@ docker compose up -d --build
 
 ### 方式二：本地开发
 
-1. 准备 JDK 17+、Maven、Node 18+、MySQL 8
+1. 准备 JDK 17+、Maven、Node 18+、MySQL 8；v2 还需要 Redis 7（没有 Redis 时缓存自动降级）
 2. 建库：`mysql -uroot -p < backend/src/main/resources/db/schema.sql`
-3. 后端：`cd backend && mvn spring-boot:run`
+3. 后端：`cd backend && mvn spring-boot:run`（`JWT_SECRET`、`AI_API_KEY` 通过环境变量传入）
 4. 前端：`cd frontend && npm install && npm run dev`（已配 /api 代理到 8080）
+
+启动后先访问 `/login`；演示账号是否可用取决于 `.env` 的 `DEMO_USER_ENABLED` / `DEMO_USER_PASSWORD`，管理员可由 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 独立创建。新用户默认 USER，只能管理自己的学习数据；题库写接口和题目详情需要 ADMIN。
 
 ### 前端 Mock 模式（不启动后端也能体验完整界面）
 
@@ -94,7 +71,12 @@ docker compose up -d --build
 ```bash
 cd backend
 mvn compile        # 编译
-mvn test           # 25 个验收测试全绿
+mvn test           # 后端单元测试
+
+cd ../frontend
+npm install        # 首次安装（Docker 构建走 npm ci，锁文件已同步）
+npm test           # Vitest：契约层 / token 持久化 / 答案比对 / 公式归一化 42 个用例
+npm run test:e2e   # Playwright：登录页、忘记密码、注册后进入复习页（首次先跑 npx playwright install chromium）
 ```
 
 ## 目录结构
@@ -102,31 +84,33 @@ mvn test           # 25 个验收测试全绿
 ```
 backend/
   src/main/java/com/kaoyan/platform/
-    common/      # Result 统一响应 / 全局异常 / Clock / 当前用户（已实现，可读可测）
-    question/    # 题库模块（L1/L2）
-    practice/    # 练习模块（L3）
-    report/      # 报告模块 + MasteryCalculator 掌握度算法（L4）
-    review/      # 复习模块 + EbbinghausScheduler 调度算法（L5）
+    common/      # Result 统一响应 / 全局异常 / Clock / CurrentUser / 启动迁移
+    auth/        # JWT / Spring Security / 登录注册与限流
+    user/        # 用户实体与 UserMapper
+    question/    # 公共题库与知识点模块
+    questionbank/# 个人题库与 Excel 导入
+    practice/    # 练习、服务端计时与判分模块
+    report/      # 日报、趋势分析 + Redis 缓存
+    review/      # DSR 间隔重复调度与复习队列
+    ai/          # SSE 讲解 / 配额与卡密 / 拍照搜题 / 语义召回 / JSON 容错
+    mcp/         # 只读 MCP JSON-RPC 2.0 端点与限流
   src/main/resources/
-    db/schema.sql        # 7 张表 DDL + 初始数据（已实现）
-    mapper/*.xml         # MyBatis SQL（L1~L5）
-  src/test/java/         # 验收测试：25 个用例（冒烟 + 掌握度 + 复习调度 + mapper XML + 练习服务）
+    db/          # DDL 与题库初始化脚本
+    mapper/      # MyBatis SQL
+  src/test/java/ # JUnit 5 后端单元测试
 frontend/
-  src/views/     # 四页面（题库/练习/报告/复习，已实现）
-  src/api/       # 请求封装 + 后端/mock 字段统一适配（normalize.js）
+  src/views/     # 登录 / 题库 / 拍照 / 练习 / 报告 / 复习 / 账号 / 管理后台
+  src/auth.js    # token 持久化 / 登录态 / mock 模式 / 多标签同步
+  src/api/       # 请求封装 + 401 拦截 + 字段契约适配
   src/mock/      # 前端 mock 数据层（无后端演示用）
-  scripts/       # contract-check.mjs：真实接口字段契约检查
+  scripts/       # contract-check.mjs：接口字段契约检查
   src/utils/     # math.js 公式渲染 / ui.js 公共样式映射
-docs/DECISION_LOG.md     # 决策日志（架构决策 + 联调踩坑）
-docs/VERIFICATION.md     # v1 联调与压测记录
-docs/INTERVIEW.md        # 面试版说明：演示脚本 / 追问 / 简历 bullet
-docker-compose.yml       # mysql + backend + frontend 一键启动
+docs/ARCHITECTURE.md     # 系统架构与关键取舍
+docs/CODE_TOUR.md        # 核心业务主链路说明
+docs/DECISION_LOG.md     # 架构决策与排障日志
+docs/AI_EVAL.md          # AI 拍照搜题评测方法与基线
+docs/V3.md               # 认证 / 多用户 / JWT 设计文档
+deploy/                  # 2C2G 生产部署脚本与手册
+docker-compose.yml       # 本地一键编排
+docker-compose.prod.yml  # 2C2G 生产编排（内存与日志限制）
 ```
-
-## 常用面试问题索引（先自测再看提示）
-
-- 为什么 Service 层要接口 + 实现？项目里每个模块都这么拆了。
-- `(user_id, practice_date)` 联合索引的最左前缀：`PracticeRecordMapper.selectByUserAndDate` 必须让 user_id 出现在等值条件里。
-- 为什么 `selectDailyAgg` 里正确数用 `COUNT(is_correct = 1 OR NULL)` 而不是 `SUM(is_correct)`？——有 NULL 行时两者结果不同。
-- `@Scheduled` 多实例会重复执行怎么办？——见 `ReviewServiceImpl` 的思考题注释。
-- 前端计时为什么不能作数？——见 `PracticeService.submit` javadoc 第 1 条。

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.kaoyan.platform.ai.mapper.AiExplanationMapper">
+
+  <resultMap id="explanationMap" type="com.kaoyan.platform.ai.entity.AiExplanation">
+    <id property="id" column="id"/>
+    <result property="userId" column="user_id"/>
+    <result property="questionId" column="question_id"/>
+    <result property="answerHash" column="answer_hash"/>
+    <result property="practiceRecordId" column="practice_record_id"/>
+    <result property="content" column="content"/>
+    <result property="model" column="model"/>
+    <result property="createdAt" column="created_at"/>
+    <result property="updatedAt" column="updated_at"/>
+  </resultMap>
+
+  <sql id="cols">id, user_id, question_id, answer_hash, practice_record_id, content, model, created_at, updated_at</sql>
+
+  <select id="selectByUserQuestionAndAnswer" resultMap="explanationMap">
+    SELECT <include refid="cols"/>
+    FROM ai_explanation
+    WHERE user_id = #{userId} AND question_id = #{questionId} AND answer_hash = #{answerHash}
+  </select>
+
+  <select id="selectPublicContent" resultType="string">
+    SELECT content
+    FROM ai_explanation_public
+    WHERE question_id = #{questionId} AND answer_hash = #{answerHash}
+  </select>
+
+  <insert id="upsertPublic">
+    INSERT INTO ai_explanation_public (question_id, answer_hash, content, model)
+    VALUES (#{questionId}, #{answerHash}, #{content}, #{model}) AS incoming
+    ON DUPLICATE KEY UPDATE
+      content = incoming.content,
+      model = incoming.model,
+      updated_at = CURRENT_TIMESTAMP
+  </insert>
+
+  <insert id="upsert" parameterType="com.kaoyan.platform.ai.entity.AiExplanation">
+    INSERT INTO ai_explanation (user_id, question_id, answer_hash, practice_record_id, content, model)
+    VALUES (#{userId}, #{questionId}, #{answerHash}, #{practiceRecordId}, #{content}, #{model}) AS incoming
+    ON DUPLICATE KEY UPDATE
+      practice_record_id = incoming.practice_record_id,
+      content = incoming.content,
+      model = incoming.model,
+      updated_at = CURRENT_TIMESTAMP
+  </insert>
+
+  <delete id="deletePublicByQuestionId">
+    DELETE FROM ai_explanation_public WHERE question_id = #{questionId}
+  </delete>
+
+  <delete id="deleteByQuestionId">
+    DELETE FROM ai_explanation WHERE question_id = #{questionId}
+  </delete>
+</mapper>

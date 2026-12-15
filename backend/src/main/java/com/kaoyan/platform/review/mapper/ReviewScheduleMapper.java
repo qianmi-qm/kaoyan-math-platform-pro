@@ -14,7 +14,9 @@ public interface ReviewScheduleMapper {
     /** 答错入队：已有 active 则重置到 stage 0；靠 UNIQUE(active_key) 保证并发安全 */
     int upsertActive(@Param("userId") Long userId,
                      @Param("questionId") Long questionId,
-                     @Param("nextReviewDate") LocalDate nextReviewDate);
+                     @Param("nextReviewDate") LocalDate nextReviewDate,
+                     @Param("difficulty") double difficulty,
+                     @Param("stability") double stability);
 
     ReviewSchedule selectById(@Param("id") Long id);
 

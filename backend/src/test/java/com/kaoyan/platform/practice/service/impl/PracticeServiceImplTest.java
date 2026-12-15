@@ -7,13 +7,16 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 
 import com.kaoyan.platform.common.exception.BusinessException;
+import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.common.support.CurrentUser;
+import com.kaoyan.platform.practice.dto.StartSessionDTO;
 import com.kaoyan.platform.practice.dto.SubmitAnswerDTO;
 import com.kaoyan.platform.practice.entity.PracticeRecord;
 import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import com.kaoyan.platform.report.cache.ReportCacheService;
 import com.kaoyan.platform.review.service.ReviewService;
 import java.time.Clock;
 import java.time.Instant;
@@ -40,6 +43,8 @@ class PracticeServiceImplTest {
     @Mock
     private ReviewService reviewService;
     @Mock
+    private ReportCacheService reportCacheService;
+    @Mock
     private CurrentUser currentUser;
 
     private PracticeServiceImpl service;
@@ -48,7 +53,7 @@ class PracticeServiceImplTest {
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-10-18T12:00:00Z"), ZoneId.of("Asia/Shanghai"));
         service = new PracticeServiceImpl(practiceRecordMapper, questionMapper, knowledgePointMapper,
-                reviewService, currentUser, clock);
+                reviewService, currentUser, clock, reportCacheService);
         when(currentUser.getUserId()).thenReturn(1L);
     }
 
@@ -79,6 +84,39 @@ class PracticeServiceImplTest {
         dto.setAnswer("B");
 
         assertThrows(BusinessException.class, () -> service.submit(1L, dto));
+    }
+
+    @Test
+    @DisplayName("指定题模式：猜到 id 也不能练别人的自建题")
+    void questionModeRejectsOthersPrivateQuestion() {
+        Question privateQuestion = question(10L);
+        privateQuestion.setOwnerId(99L);
+        when(questionMapper.selectById(10L)).thenReturn(privateQuestion);
+        StartSessionDTO dto = new StartSessionDTO();
+        dto.setMode("QUESTION");
+        dto.setQuestionId(10L);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.startSession(dto));
+
+        assertEquals(ErrorCode.NOT_FOUND, e.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("指定题模式：自己的自建题可以正常开练")
+    void questionModeAllowsOwnPrivateQuestion() {
+        Question ownQuestion = question(10L);
+        ownQuestion.setOwnerId(1L);
+        when(questionMapper.selectById(10L)).thenReturn(ownQuestion);
+        when(questionMapper.selectKpRowsByQuestionIds(anyList())).thenReturn(List.of());
+        StartSessionDTO dto = new StartSessionDTO();
+        dto.setMode("QUESTION");
+        dto.setQuestionId(10L);
+
+        var rows = service.startSession(dto);
+
+        assertEquals(1, rows.size());
+        assertEquals(10L, rows.get(0).getQuestionId());
     }
 
     private PracticeRecord record(Long id, Long questionId, boolean submitted) {

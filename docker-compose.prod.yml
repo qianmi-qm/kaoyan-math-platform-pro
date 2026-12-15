@@ -1,0 +1,181 @@
+# 生产编排（2C2G 单机）
+# 与开发用 docker-compose.yml 的区别：
+#   1. 不在服务器构建，直接用本地构建好的镜像（kaoyan-backend / kaoyan-frontend）
+#   2. 只对公网暴露 80，MySQL/Redis/backend 一律不映射到宿主机
+#   3. 每个容器限制内存 + 限制日志大小，防止 2G 机器被吃满
+#
+# 启动：docker compose -f docker-compose.prod.yml --env-file deploy/.env.prod up -d
+name: kaoyan-prod
+
+# 所有服务共用：单文件最多 10MB、最多 2 个，避免日志把 50G 磁盘写满
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "2"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: kaoyan-mysql
+    restart: unless-stopped
+    logging: *default-logging
+    # 缓存池 256M + 连接/临时表等，整体不超过 720M
+    mem_limit: 720m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD 未设置}
+      MYSQL_DATABASE: kaoyan
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 2G 机器的 MySQL 参数，见 deploy/mysql/my.cnf
+      - ./deploy/mysql/my.cnf:/etc/mysql/conf.d/zz-kaoyan.cnf:ro
+      # 仅首次建库时执行：按 00–04 顺序执行
+      - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/00-schema.sql:ro
+      - ./backend/src/main/resources/db/seed.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+      - ./backend/src/main/resources/db/seed-extra.sql:/docker-entrypoint-initdb.d/02-seed-extra.sql:ro
+      - ./backend/src/main/resources/db/seed-extra2.sql:/docker-entrypoint-initdb.d/03-seed-extra2.sql:ro
+      - ./backend/src/main/resources/db/zz-seed-500.sql:/docker-entrypoint-initdb.d/04-zz-seed-500.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: kaoyan-redis
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 96m
+    # noeviction：宁可写入失败也不静默丢 key（限流计数、全站 AI 计数都在这里）
+    command: redis-server --appendonly yes --maxmemory 80mb --maxmemory-policy noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    image: kaoyan-backend:${APP_VERSION:-latest}
+    container_name: kaoyan-backend
+    restart: unless-stopped
+    logging: *default-logging
+    # 堆 384M + 元空间 192M + 线程栈/直接内存，峰值约 750M
+    mem_limit: 800m
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      # 堆必须显式限制：JVM 默认取物理内存的 1/4，会和 MySQL 抢内存
+      JAVA_TOOL_OPTIONS: >-
+        -Duser.timezone=Asia/Shanghai
+        -Xms256m -Xmx384m -XX:MaxMetaspaceSize=192m
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kaoyan?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_VISION_ENABLED: ${AI_VISION_ENABLED:-true}
+      AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-https://api.openai.com/v1}
+      AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-gpt-4o-mini}
+      AI_VISION_TIMEOUT_SECONDS: ${AI_VISION_TIMEOUT_SECONDS:-90}
+      AI_VISION_MAX_IMAGE_MB: ${AI_VISION_MAX_IMAGE_MB:-8}
+      AI_VISION_MAX_TOKENS: ${AI_VISION_MAX_TOKENS:-4096}
+      ZHIPU_MAX_TOKENS: ${ZHIPU_MAX_TOKENS:-1024}
+      # 图片识别优先走智谱 GLM-4V-Flash；ZHIPU_API_KEY 为空时回退上面的 AI_VISION_* 配置
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+      ZHIPU_BASE_URL: ${ZHIPU_BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
+      ZHIPU_VISION_MODEL: ${ZHIPU_VISION_MODEL:-glm-4v-flash}
+      AI_PUBLIC_CACHE_ENABLED: ${AI_PUBLIC_CACHE_ENABLED:-true}
+      AI_FREE_QUOTA_PER_WEEK: ${AI_FREE_QUOTA_PER_WEEK:-10}
+      AI_GLOBAL_DAILY_LIMIT: ${AI_GLOBAL_DAILY_LIMIT:-500}
+      AI_PHOTO_DAILY_LIMIT: ${AI_PHOTO_DAILY_LIMIT:-25}
+      # 向量召回：.env / .env.prod 都不会自动注入，新增配置必须在这里显式透传
+      AI_EMBEDDING_ENABLED: ${AI_EMBEDDING_ENABLED:-false}
+      AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-}
+      AI_EMBEDDING_API_KEY: ${AI_EMBEDDING_API_KEY:-}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-embedding-3}
+      AI_EMBEDDING_DIM: ${AI_EMBEDDING_DIM:-1024}
+      AI_EMBEDDING_TOP_K: ${AI_EMBEDDING_TOP_K:-5}
+      AI_EMBEDDING_MIN_SCORE: ${AI_EMBEDDING_MIN_SCORE:-0.62}
+      AI_EMBEDDING_DUPLICATE_MIN_SCORE: ${AI_EMBEDDING_DUPLICATE_MIN_SCORE:-0.75}
+      AI_EMBEDDING_BATCH_SIZE: ${AI_EMBEDDING_BATCH_SIZE:-16}
+      AI_EMBEDDING_TIMEOUT_SECONDS: ${AI_EMBEDDING_TIMEOUT_SECONDS:-15}
+      # 只读 MCP 端点
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-30}
+      MCP_REVIEW_PLAN_LIMIT: ${MCP_REVIEW_PLAN_LIMIT:-20}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET 未设置}
+      JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-2}
+      JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-7}
+      DEMO_USER_ENABLED: "false"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_REQUIRED: ${ADMIN_REQUIRED:-true}
+      ADMIN_PASSWORD_FORCE: ${ADMIN_PASSWORD_FORCE:-false}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@kaoyan.local}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost}
+      MAIL_LOG_LINKS: ${MAIL_LOG_LINKS:-false}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
+
+  frontend:
+    image: kaoyan-frontend:${APP_VERSION:-latest}
+    container_name: kaoyan-frontend
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 64m
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      # 证书放在宿主机 /opt/kaoyan/certs，续期时只替换文件再 reload 容器
+      - ./certs:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  mysql-backup:
+    image: mysql:8.0
+    container_name: kaoyan-mysql-backup
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 64m
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+
+volumes:
+  mysql-data:
+  redis-data:

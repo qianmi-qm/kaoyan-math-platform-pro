@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.kaoyan.platform.ai.mapper.AiUsageMapper">
+
+  <resultMap id="usageMap" type="com.kaoyan.platform.ai.entity.AiUsage">
+    <id property="id" column="id"/>
+    <result property="userId" column="user_id"/>
+    <result property="usageDate" column="usage_date"/>
+    <result property="requestCount" column="request_count"/>
+    <result property="tokenEstimate" column="token_estimate"/>
+  </resultMap>
+
+  <sql id="cols">id, user_id, usage_date, request_count, token_estimate</sql>
+
+  <!-- 先确保当天计数行存在，避免 UPDATE 无行可改被判成"超额" -->
+  <insert id="ensureRow">
+    INSERT IGNORE INTO ai_usage (user_id, usage_date, request_count)
+    VALUES (#{userId}, #{date}, 0)
+  </insert>
+
+  <!--
+    用 UPDATE + WHERE 判断是否超额，不要用 INSERT ... ON DUPLICATE KEY UPDATE 的返回值：
+    Connector/J 默认开启 CLIENT_FOUND_ROWS，ODKU 在"命中但值没变"时返回 1，
+    导致 request_count = IF(...) 的写法永远判定成功，配额形同虚设。
+    这里把上限条件放进 WHERE：命中 1 行 = 扣减成功，0 行 = 已超额。
+  -->
+  <update id="tryConsume">
+    UPDATE ai_usage
+    SET request_count = request_count + 1
+    WHERE user_id = #{userId} AND usage_date = #{date} AND request_count &lt; #{limit}
+  </update>
+
+  <select id="selectByUserAndDate" resultMap="usageMap">
+    SELECT <include refid="cols"/>
+    FROM ai_usage
+    WHERE user_id = #{userId} AND usage_date = #{date}
+  </select>
+
+  <insert id="addTokens">
+    INSERT INTO ai_usage (user_id, usage_date, request_count, token_estimate)
+    VALUES (#{userId}, #{date}, 0, #{tokens}) AS incoming
+    ON DUPLICATE KEY UPDATE
+      token_estimate = ai_usage.token_estimate + incoming.token_estimate
+  </insert>
+
+  <update id="refund">
+    UPDATE ai_usage
+    SET request_count = GREATEST(request_count - 1, 0)
+    WHERE user_id = #{userId} AND usage_date = #{date}
+  </update>
+</mapper>

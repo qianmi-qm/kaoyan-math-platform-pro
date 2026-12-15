@@ -13,6 +13,8 @@ import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionKpRow;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import com.kaoyan.platform.report.cache.ReportCacheService;
+import com.kaoyan.platform.report.domain.MasteryAggregator;
 import com.kaoyan.platform.report.domain.MasteryCalculator;
 import com.kaoyan.platform.report.entity.DailyReport;
 import com.kaoyan.platform.report.mapper.DailyReportMapper;
@@ -32,6 +34,15 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * 日报用例层：今天实时生成，历史日期优先读 daily_report 快照。
+ *
+ * 统计口径：
+ * - totalCount：当天开始过的题
+ * - submittedCount：已提交
+ * - gradedCount：已判分（大题未自评不算）
+ * - correctRate：correct / graded，而不是 correct / started
+ */
 @Service
 public class ReportServiceImpl implements ReportService {
 
@@ -45,6 +56,7 @@ public class ReportServiceImpl implements ReportService {
     private final CurrentUser currentUser;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final ReportCacheService reportCache;
 
     public ReportServiceImpl(DailyReportMapper dailyReportMapper,
                              PracticeRecordMapper practiceRecordMapper,
@@ -52,7 +64,8 @@ public class ReportServiceImpl implements ReportService {
                              KnowledgePointMapper knowledgePointMapper,
                              CurrentUser currentUser,
                              ObjectMapper objectMapper,
-                             Clock clock) {
+                             Clock clock,
+                             ReportCacheService reportCache) {
         this.dailyReportMapper = dailyReportMapper;
         this.practiceRecordMapper = practiceRecordMapper;
         this.questionMapper = questionMapper;
@@ -60,6 +73,7 @@ public class ReportServiceImpl implements ReportService {
         this.currentUser = currentUser;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.reportCache = reportCache;
     }
 
     /**
@@ -73,17 +87,25 @@ public class ReportServiceImpl implements ReportService {
         if (date.isAfter(today)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "不能查询未来日期的报告");
         }
+        DailyReportVO cached = reportCache.get(userId, date);
+        if (cached != null) {
+            return cached;
+        }
         if (date.isBefore(today)) {
             DailyReport stored = dailyReportMapper.selectByUserAndDate(userId, date);
             if (stored != null) {
-                return toVO(stored);
+                DailyReportVO vo = toVO(stored);
+                reportCache.put(userId, date, vo);
+                return vo;
             }
         }
         DailyReport report = generate(userId, date);
         if (date.isBefore(today)) {
             dailyReportMapper.upsert(report);
         }
-        return toVO(report);
+        DailyReportVO vo = toVO(report);
+        reportCache.put(userId, date, vo);
+        return vo;
     }
 
     private DailyReport generate(Long userId, LocalDate date) {
@@ -92,6 +114,8 @@ public class ReportServiceImpl implements ReportService {
         report.setUserId(userId);
         report.setReportDate(date);
         report.setTotalCount(agg == null || agg.getTotalCount() == null ? 0 : agg.getTotalCount());
+        report.setSubmittedCount(agg == null || agg.getSubmittedCount() == null ? 0 : agg.getSubmittedCount());
+        report.setGradedCount(agg == null || agg.getGradedCount() == null ? 0 : agg.getGradedCount());
         report.setCorrectCount(agg == null || agg.getCorrectCount() == null ? 0 : agg.getCorrectCount());
         report.setAvgDurationSec(agg == null || agg.getAvgDurationSec() == null ? 0 : agg.getAvgDurationSec());
 
@@ -128,18 +152,15 @@ public class ReportServiceImpl implements ReportService {
         Map<Long, List<MasteryCalculator.KpItem>> itemsByKp = new LinkedHashMap<>();
         Map<Long, String> kpNames = new HashMap<>();
         for (PracticeRecord record : latest.values()) {
+            if (record.getSubmittedAt() == null) {
+                continue;
+            }
             Question question = questionById.get(record.getQuestionId());
             if (question == null) {
                 continue;
             }
             List<PracticeRecord> recent = recentByQuestion.getOrDefault(record.getQuestionId(), List.of());
-            int correct = (int) recent.stream().filter(r -> Boolean.TRUE.equals(r.getIsCorrect())).count();
-            double mastery = MasteryCalculator.questionMastery(
-                    recent.size(),
-                    correct,
-                    record.getDurationSec() == null ? 0 : record.getDurationSec(),
-                    MasteryCalculator.baselineSeconds(question.getDifficulty()),
-                    streak(recent));
+            double mastery = MasteryAggregator.questionMastery(question, recent);
 
             List<Long> kpIds = kpIdsByQuestion.getOrDefault(question.getId(), List.of());
             for (Long kpId : kpIds) {
@@ -166,13 +187,17 @@ public class ReportServiceImpl implements ReportService {
         }
         report.setKpMastery(writeJson(masteryList));
         report.setWeakPoints(writeJson(weakPoints));
+        report.setOverallMastery(MasteryAggregator.overall(masteryList));
         return report;
     }
 
-    /** 一天内同一题做了多次只取最后一次，避免同一道题重复计入知识点掌握度 */
+    /** 一天内同一题做了多次只取最后一次已提交记录，避免后开的未交卷记录覆盖掉先前已提交的掌握度 */
     private Map<Long, PracticeRecord> latestPerQuestion(Long userId, LocalDate date) {
         Map<Long, PracticeRecord> latest = new LinkedHashMap<>();
         for (PracticeRecord record : practiceRecordMapper.selectByUserAndDate(userId, date)) {
+            if (record.getSubmittedAt() == null) {
+                continue;
+            }
             PracticeRecord current = latest.get(record.getQuestionId());
             if (current == null || record.getId() > current.getId()) {
                 latest.put(record.getQuestionId(), record);
@@ -181,24 +206,16 @@ public class ReportServiceImpl implements ReportService {
         return latest;
     }
 
-    /** 连续答对：入参最新在前，从最近一次往回数到第一次答错为止 */
-    private static int streak(List<PracticeRecord> recentDesc) {
-        int streak = 0;
-        for (PracticeRecord record : recentDesc) {
-            if (!Boolean.TRUE.equals(record.getIsCorrect())) {
-                break;
-            }
-            streak++;
-        }
-        return streak;
-    }
-
     /**
      * 趋势图：区间内逐日返回，缺数据的日期补 0，避免前端图出现断点。
      * 最多 92 天；历史日期会按需生成快照，今天实时算。
+     *
+     * <p>先用 selectRange 一次取回区间内已有快照，只对缺失日期补算：
+     * 逐日调 getDaily 会让 90 天区间产生 500+ 条 SQL。
+     * 这里刻意不加 @Transactional —— 每天的补算是独立的幂等 upsert，
+     * 放在事务外可以让单天失败不拖垮整段查询，短事务也更容易释放连接。
      */
     @Override
-    @Transactional
     public List<DailyReportVO> getRange(LocalDate from, LocalDate to) {
         if (from == null || to == null || from.isAfter(to)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "日期区间不合法");
@@ -208,8 +225,32 @@ public class ReportServiceImpl implements ReportService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "最多查询 92 天");
         }
         LocalDate today = LocalDate.now(clock);
+        LocalDate end = to.isAfter(today) ? today : to;
         List<DailyReportVO> result = new ArrayList<>();
-        for (LocalDate date = from; !date.isAfter(to) && !date.isAfter(today); date = date.plusDays(1)) {
+        if (end.isBefore(from)) {
+            return result;
+        }
+        Long userId = currentUser.getUserId();
+
+        Map<LocalDate, DailyReport> stored = new HashMap<>();
+        for (DailyReport report : dailyReportMapper.selectRange(userId, from, end)) {
+            stored.put(report.getReportDate(), report);
+        }
+
+        for (LocalDate date = from; !date.isAfter(end); date = date.plusDays(1)) {
+            DailyReportVO cached = reportCache.get(userId, date);
+            if (cached != null) {
+                result.add(cached);
+                continue;
+            }
+            DailyReport snapshot = stored.get(date);
+            // 今天不读快照（当天新做的题要实时体现），与 getDaily 口径一致
+            if (snapshot != null && date.isBefore(today)) {
+                DailyReportVO vo = toVO(snapshot);
+                reportCache.put(userId, date, vo);
+                result.add(vo);
+                continue;
+            }
             result.add(getDaily(date));
         }
         return result;
@@ -218,12 +259,19 @@ public class ReportServiceImpl implements ReportService {
     private DailyReportVO toVO(DailyReport report) {
         DailyReportVO vo = new DailyReportVO();
         vo.setReportDate(report.getReportDate());
-        vo.setTotalCount(report.getTotalCount());
-        vo.setCorrectCount(report.getCorrectCount());
-        vo.setCorrectRate(report.getTotalCount() == 0
-                ? 0.0
-                : (double) report.getCorrectCount() / report.getTotalCount());
-        vo.setAvgDurationSec(report.getAvgDurationSec());
+        int total = report.getTotalCount() == null ? 0 : report.getTotalCount();
+        int submitted = report.getSubmittedCount() == null
+                ? total : report.getSubmittedCount();
+        int graded = report.getGradedCount() == null
+                ? submitted : report.getGradedCount();
+        vo.setTotalCount(total);
+        vo.setSubmittedCount(submitted);
+        vo.setGradedCount(graded);
+        vo.setPendingCount(Math.max(0, total - submitted));
+        vo.setCorrectCount(report.getCorrectCount() == null ? 0 : report.getCorrectCount());
+        vo.setCorrectRate(graded == 0 ? 0.0 : (double) vo.getCorrectCount() / graded);
+        vo.setAvgDurationSec(report.getAvgDurationSec() == null ? 0 : report.getAvgDurationSec());
+        vo.setOverallMastery(report.getOverallMastery() == null ? 0.0 : report.getOverallMastery());
         vo.setKpMastery(readJson(report.getKpMastery()));
         vo.setWeakPoints(readJson(report.getWeakPoints()));
         return vo;

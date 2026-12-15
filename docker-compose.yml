@@ -2,19 +2,37 @@ services:
   mysql:
     image: mysql:8.0
     container_name: kaoyan-mysql
+    # 服务器重启、容器崩溃后自动拉起；只有手动 docker compose stop 才停
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: kaoyan
       TZ: Asia/Shanghai
     ports:
-      # 本机 3306 被占用时，可用 MYSQL_PORT=3307 docker compose up 覆盖
-      - "${MYSQL_PORT:-3306}:3306"
+      # 必须绑 127.0.0.1：只给宿主机上的调试工具用。
+      # 写成 "3306:3306" 会监听 0.0.0.0，安全组一旦漏开就是数据库裸奔公网。
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      # 首次启动自动建表 + 初始数据
+      # 首次启动自动建表 + 初始数据（按文件名字母序执行：schema.sql 先于 seed.sql）
       - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./backend/src/main/resources/db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      # 用容器内环境变量取密码，避免硬编码 root 导致生产环境设强密码后永远 unhealthy
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: kaoyan-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -28,15 +46,77 @@ services:
         NO_PROXY: ${NO_PROXY:-}
         MAVEN_OPTS: ${MAVEN_OPTS:-}
     container_name: kaoyan-backend
+    restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
     environment:
+      # 时区必须与 MySQL 一致：否则 JVM 用 UTC 生成 practice_date/started_at，
+      # 而 DB 的 created_at 是上海时间，同一行数据差 8 小时，
+      # 北京时间 0-8 点做的题会被算进前一天，日报和今日复习整体错位
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kaoyan?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_VISION_ENABLED: ${AI_VISION_ENABLED:-true}
+      AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-https://api.openai.com/v1}
+      AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-gpt-4o-mini}
+      AI_VISION_TIMEOUT_SECONDS: ${AI_VISION_TIMEOUT_SECONDS:-30}
+      AI_VISION_MAX_IMAGE_MB: ${AI_VISION_MAX_IMAGE_MB:-8}
+      AI_VISION_MAX_TOKENS: ${AI_VISION_MAX_TOKENS:-4096}
+      ZHIPU_MAX_TOKENS: ${ZHIPU_MAX_TOKENS:-1024}
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+      ZHIPU_BASE_URL: ${ZHIPU_BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
+      ZHIPU_VISION_MODEL: ${ZHIPU_VISION_MODEL:-glm-4v-flash}
+      AI_PUBLIC_CACHE_ENABLED: ${AI_PUBLIC_CACHE_ENABLED:-true}
+      AI_FREE_QUOTA_PER_WEEK: ${AI_FREE_QUOTA_PER_WEEK:-10}
+      AI_GLOBAL_DAILY_LIMIT: ${AI_GLOBAL_DAILY_LIMIT:-300}
+      AI_PHOTO_DAILY_LIMIT: ${AI_PHOTO_DAILY_LIMIT:-25}
+      # 向量召回：.env 不会自动注入容器，新增配置必须在这里显式透传
+      AI_EMBEDDING_ENABLED: ${AI_EMBEDDING_ENABLED:-false}
+      AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-}
+      AI_EMBEDDING_API_KEY: ${AI_EMBEDDING_API_KEY:-}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-embedding-3}
+      AI_EMBEDDING_DIM: ${AI_EMBEDDING_DIM:-1024}
+      AI_EMBEDDING_TOP_K: ${AI_EMBEDDING_TOP_K:-5}
+      AI_EMBEDDING_MIN_SCORE: ${AI_EMBEDDING_MIN_SCORE:-0.62}
+      AI_EMBEDDING_DUPLICATE_MIN_SCORE: ${AI_EMBEDDING_DUPLICATE_MIN_SCORE:-0.75}
+      AI_EMBEDDING_BATCH_SIZE: ${AI_EMBEDDING_BATCH_SIZE:-16}
+      AI_EMBEDDING_TIMEOUT_SECONDS: ${AI_EMBEDDING_TIMEOUT_SECONDS:-15}
+      # 只读 MCP 端点
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-30}
+      MCP_REVIEW_PLAN_LIMIT: ${MCP_REVIEW_PLAN_LIMIT:-20}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (at least 32 random bytes)}
+      JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-2}
+      JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-7}
+      DEMO_USER_ENABLED: ${DEMO_USER_ENABLED:-false}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_REQUIRED: ${ADMIN_REQUIRED:-true}
+      ADMIN_PASSWORD_FORCE: ${ADMIN_PASSWORD_FORCE:-false}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@kaoyan.local}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+      MAIL_LOG_LINKS: ${MAIL_LOG_LINKS:-false}
+      # 用 MAIL_* 而不是 SPRING_MAIL_*：后者会触发 Spring 的邮件自动配置，
+      # 未配置时创建一个 host 为空的发信器，每次发信都先抛异常再降级。
+      # 改由 MailConfig 按"host 有值才建 Bean"控制。
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
     ports:
-      - "8080:8080"
+      # 只绑定本机，Swagger/调试用；公网流量走 Nginx，避免直连 backend 伪造 IP 头
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
       interval: 5s
@@ -52,11 +132,31 @@ services:
         HTTPS_PROXY: ${HTTPS_PROXY:-}
         NO_PROXY: ${NO_PROXY:-}
     container_name: kaoyan-frontend
+    restart: unless-stopped
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "5173:80"
+      # 本地默认 5173、监听所有网卡（手机连局域网要用）。
+      # 上线后由宿主机 Nginx 反代，应在 .env 里设 FRONTEND_BIND=127.0.0.1，
+      # 避免 5173 直接暴露公网绕过 HTTPS 和限流。
+      - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:-5173}:80"
+
+  mysql-backup:
+    image: mysql:8.0
+    container_name: kaoyan-mysql-backup
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD:-root}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
 
 volumes:
   mysql-data:
+  redis-data:

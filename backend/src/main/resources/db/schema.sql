@@ -9,10 +9,29 @@ USE kaoyan;
 SET NAMES utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `user` (
+  id            BIGINT PRIMARY KEY AUTO_INCREMENT,
+  username      VARCHAR(50) NOT NULL UNIQUE,
+  password_hash VARCHAR(100) NULL COMMENT 'BCrypt 密码哈希；v3 认证',
+  role          VARCHAR(20) NOT NULL DEFAULT 'USER' COMMENT 'USER / ADMIN',
+  token_version INT NOT NULL DEFAULT 0 COMMENT '改密/登出时递增，使旧 JWT 失效',
+  email         VARCHAR(120) NULL COMMENT '邮箱；用于验证与找回密码',
+  email_verified TINYINT(1) NOT NULL DEFAULT 0 COMMENT '邮箱是否已验证',
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_email (email)
+) ENGINE = InnoDB COMMENT '用户（v3 起多用户，BCrypt 密码）';
+
+CREATE TABLE IF NOT EXISTS auth_token (
   id         BIGINT PRIMARY KEY AUTO_INCREMENT,
-  username   VARCHAR(50) NOT NULL UNIQUE,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-) ENGINE = InnoDB COMMENT '用户（v1 单用户，预留多用户）';
+  user_id    BIGINT NOT NULL,
+  type       VARCHAR(20) NOT NULL COMMENT 'RESET_PASSWORD / VERIFY_EMAIL',
+  token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at    DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_token_hash (token_hash),
+  KEY idx_user_type (user_id, type),
+  KEY idx_expires (expires_at)
+) ENGINE = InnoDB COMMENT '一次性认证 token（只存 hash）';
 
 CREATE TABLE IF NOT EXISTS question (
   id           BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -22,9 +41,11 @@ CREATE TABLE IF NOT EXISTS question (
   answer       TEXT NOT NULL COMMENT '正确答案',
   analysis     TEXT NULL COMMENT '解析，LaTeX 原文',
   difficulty   TINYINT NOT NULL DEFAULT 2 COMMENT '1易 2中 3难',
-  content_hash CHAR(64) NOT NULL UNIQUE COMMENT 'SHA-256(题干)，批量导入幂等去重',
+  owner_id     BIGINT NULL COMMENT '自建题创建者；NULL 表示系统公共题',
+  content_hash CHAR(64) NOT NULL UNIQUE COMMENT 'SHA-256(题干)，批量导入幂等去重；自建题带用户前缀',
   created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_question_owner (owner_id)
 ) ENGINE = InnoDB COMMENT '题目';
 
 CREATE TABLE IF NOT EXISTS knowledge_point (
@@ -49,6 +70,7 @@ CREATE TABLE IF NOT EXISTS practice_record (
   user_id       BIGINT NOT NULL,
   question_id   BIGINT NOT NULL,
   is_correct    TINYINT(1) NULL COMMENT '1对 0错；大题未自评时为 NULL',
+  submitted_answer TEXT NULL COMMENT '用户提交的答案，AI 讲解用',
   duration_sec  INT NULL COMMENT '后端计算：submitted_at - started_at',
   started_at    DATETIME NOT NULL,
   submitted_at  DATETIME NULL,
@@ -67,26 +89,84 @@ CREATE TABLE IF NOT EXISTS review_schedule (
   next_review_date DATE NOT NULL,
   status           TINYINT NOT NULL DEFAULT 0 COMMENT '0待复习 1已完成',
   completed_at     DATETIME NULL,
+  difficulty       DOUBLE NULL COMMENT 'DSR 难度 1~10，NULL 表示存量数据未迁移',
+  stability        DOUBLE NULL COMMENT 'DSR 记忆稳定度（天），NULL 表示存量数据未迁移',
+  last_review_date DATE NULL COMMENT '上次复习日，用于计算保留率',
   active_key       VARCHAR(64) GENERATED ALWAYS AS (
                      CASE WHEN status = 0 THEN CONCAT(user_id, ':', question_id) ELSE NULL END
                    ) STORED COMMENT 'active 唯一键；完成后为 NULL，允许重新入队',
   KEY idx_user_due (user_id, status, next_review_date),
   UNIQUE KEY uk_active (active_key),
   KEY idx_question (question_id)
-) ENGINE = InnoDB COMMENT '艾宾浩斯复习队列（周期 1/2/4/7/15 天）';
+) ENGINE = InnoDB COMMENT '间隔复习队列（DSR 动态间隔，间隔≥180 天毕业；stage 仅展示）';
 
 CREATE TABLE IF NOT EXISTS daily_report (
   id               BIGINT PRIMARY KEY AUTO_INCREMENT,
   user_id          BIGINT NOT NULL,
   report_date      DATE NOT NULL,
   total_count      INT NOT NULL DEFAULT 0,
+  submitted_count  INT NOT NULL DEFAULT 0,
+  graded_count     INT NOT NULL DEFAULT 0,
   correct_count    INT NOT NULL DEFAULT 0,
   avg_duration_sec INT NOT NULL DEFAULT 0,
+  overall_mastery  DECIMAL(6,4) NOT NULL DEFAULT 0,
   kp_mastery       JSON NULL COMMENT '知识点掌握度快照 [{kpId,name,mastery}]',
   weak_points      JSON NULL COMMENT '薄弱点 [{kpId,name,mastery,count}]',
   created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uk_user_date (user_id, report_date)
 ) ENGINE = InnoDB COMMENT '每日报告（生成时刻的快照，永久保留）';
+
+CREATE TABLE IF NOT EXISTS ai_explanation (
+  id                 BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id            BIGINT NOT NULL,
+  question_id        BIGINT NOT NULL,
+  answer_hash        CHAR(64) NOT NULL COMMENT 'SHA-256(标准化用户答案)，不同错答分别讲解',
+  practice_record_id BIGINT NULL COMMENT '首次生成讲解的记录',
+  content            MEDIUMTEXT NOT NULL COMMENT 'LLM 生成的讲解全文',
+  model              VARCHAR(64) NULL COMMENT '生成所用模型名',
+  created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_user_question_answer (user_id, question_id, answer_hash),
+  KEY idx_question (question_id)
+) ENGINE = InnoDB COMMENT 'AI 错题讲解（同一用户同一题同一答案复用，控制 token）';
+
+CREATE TABLE IF NOT EXISTS ai_explanation_public (
+  id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+  question_id BIGINT NOT NULL COMMENT '公共题 id（question.owner_id 为 NULL）',
+  answer_hash CHAR(64) NOT NULL DEFAULT '' COMMENT '与用户级缓存对齐；公共讲解统一为空串',
+  content     MEDIUMTEXT NOT NULL COMMENT '预生成的讲解全文',
+  model       VARCHAR(64) NULL COMMENT '生成所用模型名',
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_public_question_answer (question_id, answer_hash)
+) ENGINE = InnoDB COMMENT '公共题 AI 讲解共享缓存（所有用户免费命中）';
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id             BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id        BIGINT NOT NULL,
+  usage_date     DATE NOT NULL,
+  request_count  INT NOT NULL DEFAULT 0,
+  token_estimate INT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_user_date (user_id, usage_date),
+  KEY idx_date (usage_date)
+) ENGINE = InnoDB COMMENT 'AI 每日用量（配额 + 成本估算）';
+
+CREATE TABLE IF NOT EXISTS photo_search_record (
+  id                     BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id                BIGINT NOT NULL,
+  content                MEDIUMTEXT NOT NULL,
+  options_json           TEXT NULL,
+  answer                 MEDIUMTEXT NULL,
+  steps_json             MEDIUMTEXT NULL,
+  knowledge_points_json  VARCHAR(2000) NULL,
+  confidence             DECIMAL(3,2) NULL,
+  warnings_json          VARCHAR(2000) NULL,
+  model                  VARCHAR(64) NULL,
+  favorite               TINYINT(1) NOT NULL DEFAULT 0,
+  created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_user_created (user_id, created_at),
+  KEY idx_user_favorite (user_id, favorite)
+) ENGINE = InnoDB COMMENT '拍照搜题历史（只存识别文本，不存原图）';
 
 -- ---------- 初始数据 ----------
 INSERT IGNORE INTO `user` (id, username) VALUES (1, 'learner');

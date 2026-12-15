@@ -5,9 +5,12 @@ import com.alibaba.excel.context.AnalysisContext;
 import com.alibaba.excel.event.AnalysisEventListener;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kaoyan.platform.ai.embedding.EmbeddingIndexService;
+import com.kaoyan.platform.ai.mapper.AiExplanationMapper;
 import com.kaoyan.platform.common.exception.BusinessException;
 import com.kaoyan.platform.common.result.ErrorCode;
 import com.kaoyan.platform.common.result.PageVO;
+import com.kaoyan.platform.common.support.Hashing;
 import com.kaoyan.platform.question.dto.QuestionCreateDTO;
 import com.kaoyan.platform.question.dto.QuestionImportRow;
 import com.kaoyan.platform.question.dto.QuestionQueryDTO;
@@ -21,9 +24,6 @@ import com.kaoyan.platform.question.vo.ImportResultVO;
 import com.kaoyan.platform.question.vo.QuestionVO;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,6 +35,8 @@ import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -43,13 +45,37 @@ public class QuestionServiceImpl implements QuestionService {
     private final QuestionMapper questionMapper;
     private final KnowledgePointMapper knowledgePointMapper;
     private final ObjectMapper objectMapper;
+    private final EmbeddingIndexService embeddingIndexService;
+    private final AiExplanationMapper aiExplanationMapper;
 
     public QuestionServiceImpl(QuestionMapper questionMapper,
                                KnowledgePointMapper knowledgePointMapper,
-                               ObjectMapper objectMapper) {
+                               ObjectMapper objectMapper,
+                               EmbeddingIndexService embeddingIndexService,
+                               AiExplanationMapper aiExplanationMapper) {
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
         this.objectMapper = objectMapper;
+        this.embeddingIndexService = embeddingIndexService;
+        this.aiExplanationMapper = aiExplanationMapper;
+    }
+
+    /**
+     * 向量索引必须在事务提交后再更新：
+     * 异步线程拿的是另一个连接，事务未提交时它读不到新题目，
+     * 会把"查不到题目"误判成"题目已删除"，进而把索引删掉。
+     */
+    private void indexAfterCommit(Long questionId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    embeddingIndexService.indexAsync(questionId);
+                }
+            });
+        } else {
+            embeddingIndexService.indexAsync(questionId);
+        }
     }
 
     @Override
@@ -66,7 +92,7 @@ public class QuestionServiceImpl implements QuestionService {
         question.setAnswer(dto.getAnswer());
         question.setAnalysis(dto.getAnalysis());
         question.setDifficulty(dto.getDifficulty());
-        question.setContentHash(sha256(dto.getContent().trim()));
+        question.setContentHash(Hashing.sha256Hex(dto.getContent().trim()));
         validateOptions(dto.getOptions());
         try {
             questionMapper.insert(question);
@@ -76,7 +102,55 @@ public class QuestionServiceImpl implements QuestionService {
         for (Long kpId : kpIds) {
             questionMapper.insertQuestionKp(question.getId(), kpId);
         }
+        indexAfterCommit(question.getId());
         return toVO(question, true);
+    }
+
+    @Override
+    @Transactional
+    public QuestionVO update(Long id, QuestionCreateDTO dto) {
+        Question existing = questionMapper.selectById(id);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在");
+        }
+        // 管理员接口不能改用户私有题，否则「完全私有」的承诺就失效了
+        if (existing.getOwnerId() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在");
+        }
+        List<Long> kpIds = List.copyOf(new LinkedHashSet<>(dto.getKpIds()));
+        if (knowledgePointMapper.selectByIds(kpIds).size() != kpIds.size()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "存在不存在的知识点 id");
+        }
+        validateOptions(dto.getOptions());
+        String hash = Hashing.sha256Hex(dto.getContent().trim());
+        Question duplicate = questionMapper.selectByContentHash(hash);
+        if (duplicate != null && !duplicate.getId().equals(id)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "题目已存在（题干重复）");
+        }
+
+        boolean explanationStale = !Objects.equals(existing.getContent(), dto.getContent())
+                || !Objects.equals(existing.getOptions(), dto.getOptions())
+                || !Objects.equals(existing.getAnswer(), dto.getAnswer())
+                || !Objects.equals(existing.getAnalysis(), dto.getAnalysis());
+
+        existing.setType(dto.getType());
+        existing.setContent(dto.getContent());
+        existing.setOptions(dto.getOptions());
+        existing.setAnswer(dto.getAnswer());
+        existing.setAnalysis(dto.getAnalysis());
+        existing.setDifficulty(dto.getDifficulty());
+        existing.setContentHash(hash);
+        questionMapper.update(existing);
+        questionMapper.deleteQuestionKp(id);
+        for (Long kpId : kpIds) {
+            questionMapper.insertQuestionKp(id, kpId);
+        }
+        if (explanationStale) {
+            aiExplanationMapper.deletePublicByQuestionId(id);
+            aiExplanationMapper.deleteByQuestionId(id);
+        }
+        indexAfterCommit(id);
+        return detail(id);
     }
 
     /**
@@ -88,6 +162,16 @@ public class QuestionServiceImpl implements QuestionService {
     @Override
     @Transactional
     public ImportResultVO importExcel(MultipartFile file) throws IOException {
+        return importExcel(file, null);
+    }
+
+    @Override
+    @Transactional
+    public ImportResultVO importExcelForUser(Long ownerId, MultipartFile file) throws IOException {
+        return importExcel(file, ownerId);
+    }
+
+    private ImportResultVO importExcel(MultipartFile file, Long ownerId) throws IOException {
         ImportResultVO result = new ImportResultVO();
         Set<String> seenHashes = new HashSet<>();
         try (InputStream in = file.getInputStream()) {
@@ -97,7 +181,7 @@ public class QuestionServiceImpl implements QuestionService {
                     result.setTotalRows(result.getTotalRows() + 1);
                     int excelRow = context.readRowHolder().getRowIndex() + 1;
                     try {
-                        importRow(row, seenHashes, result);
+                        importRow(row, seenHashes, result, ownerId);
                     } catch (RuntimeException e) {
                         result.setFailed(result.getFailed() + 1);
                         result.getFailures().add(new ImportResultVO.FailedRow(excelRow, e.getMessage()));
@@ -112,7 +196,7 @@ public class QuestionServiceImpl implements QuestionService {
         return result;
     }
 
-    private void importRow(QuestionImportRow row, Set<String> seenHashes, ImportResultVO result) {
+    private void importRow(QuestionImportRow row, Set<String> seenHashes, ImportResultVO result, Long ownerId) {
         if (row.getContent() == null || row.getContent().isBlank()) {
             throw new IllegalArgumentException("题干为空");
         }
@@ -127,8 +211,14 @@ public class QuestionServiceImpl implements QuestionService {
         }
         validateOptions(row.getOptions());
 
-        String hash = sha256(row.getContent().trim());
-        if (!seenHashes.add(hash) || questionMapper.selectByContentHash(hash) != null) {
+        // 公共题用 SHA-256(题干)；个人题拼用户前缀，两个用户导入同一道题不会撞唯一索引
+        String hash = ownerId == null
+                ? Hashing.sha256Hex(row.getContent().trim())
+                : Hashing.sha256Hex("u" + ownerId + "|" + row.getContent().trim());
+        Question exists = ownerId == null
+                ? questionMapper.selectByContentHash(hash)
+                : questionMapper.selectByOwnerAndContentHash(ownerId, hash);
+        if (!seenHashes.add(hash) || exists != null) {
             result.setDuplicated(result.getDuplicated() + 1);
             return;
         }
@@ -140,10 +230,15 @@ public class QuestionServiceImpl implements QuestionService {
         question.setAnswer(row.getAnswer());
         question.setAnalysis(row.getAnalysis());
         question.setDifficulty(row.getDifficulty());
+        question.setOwnerId(ownerId);
         question.setContentHash(hash);
         questionMapper.insert(question);
         for (Long kpId : resolveKpIds(row.getKpNames())) {
             questionMapper.insertQuestionKp(question.getId(), kpId);
+        }
+        // 只有公共题进共享向量索引；个人题不索引，避免出现在别人的相似题里
+        if (ownerId == null) {
+            indexAfterCommit(question.getId());
         }
         result.setImported(result.getImported() + 1);
     }
@@ -203,7 +298,54 @@ public class QuestionServiceImpl implements QuestionService {
         if (question == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在：" + id);
         }
+        // 管理员后台只维护公共题库；用户自建题属于私有数据，按不存在处理，避免越权读取
+        if (question.getOwnerId() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在：" + id);
+        }
         return toVO(question, true);
+    }
+
+    @Override
+    public List<QuestionVO> similar(List<String> kpNames, int limit) {
+        int safeLimit = Math.min(8, Math.max(1, limit));
+        List<Question> picked = new ArrayList<>();
+        Set<Long> ids = new LinkedHashSet<>();
+        if (kpNames != null) {
+            for (String name : kpNames) {
+                if (name == null || name.isBlank()) continue;
+                KnowledgePoint kp = knowledgePointMapper.selectByName(name.trim());
+                if (kp == null) continue;
+                for (Question question : questionMapper.selectRandomByKp(kp.getId(), null, safeLimit)) {
+                    if (ids.add(question.getId())) picked.add(question);
+                    if (picked.size() >= safeLimit) break;
+                }
+                if (picked.size() >= safeLimit) break;
+            }
+        }
+        if (picked.isEmpty()) {
+            picked = questionMapper.selectRandomByKp(null, null, safeLimit);
+        }
+        return picked.stream().map(q -> toVO(q, false)).toList();
+    }
+
+    @Override
+    public List<QuestionVO> similarByIds(List<Long> questionIds) {
+        if (questionIds == null || questionIds.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Question> byId = new HashMap<>();
+        for (Question question : questionMapper.selectByIds(questionIds)) {
+            byId.put(question.getId(), question);
+        }
+        List<QuestionVO> result = new ArrayList<>(questionIds.size());
+        // 按入参顺序输出：调用方（向量召回）已经按相关性排好序，这里不能再被打乱
+        for (Long id : questionIds) {
+            Question question = byId.get(id);
+            if (question != null) {
+                result.add(toVO(question, false));
+            }
+        }
+        return result;
     }
 
     /**
@@ -252,20 +394,6 @@ public class QuestionServiceImpl implements QuestionService {
             }
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("选项不是合法 JSON");
-        }
-    }
-
-    private static String sha256(String text) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(64);
-            for (byte b : digest) {
-                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
-                sb.append(Character.forDigit(b & 0xF, 16));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 算法不可用", e);
         }
     }
 }

@@ -2,6 +2,19 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.kaoyan.platform.review.mapper.ReviewScheduleMapper">
 
+  <!--
+    ============================================================
+    复习队列（review_schedule）的 SQL 层。
+    表结构的关键设计（见 db/schema.sql）：
+      status       0 = 待复习，1 = 已完成
+      active_key   生成列：status = 0 时为 CONCAT(user_id, ':', question_id)，
+                   status != 0 时为 NULL；该列上有 UNIQUE KEY uk_active
+    这个生成列 + 唯一索引，就是"同一用户同一题最多一条待复习记录"的唯一保证。
+    ============================================================
+    注意：XML 注释里不能出现两个连续的减号，否则 MyBatis 解析 XML 会直接启动失败
+    （本项目曾经因此踩过坑，单元测试覆盖不到容器启动阶段）。分隔线统一用等号。
+  -->
+
   <resultMap id="scheduleMap" type="com.kaoyan.platform.review.entity.ReviewSchedule">
     <id property="id" column="id"/>
     <result property="userId" column="user_id"/>
@@ -10,29 +23,65 @@
     <result property="nextReviewDate" column="next_review_date"/>
     <result property="status" column="status"/>
     <result property="completedAt" column="completed_at"/>
+    <result property="difficulty" column="difficulty"/>
+    <result property="stability" column="stability"/>
+    <result property="lastReviewDate" column="last_review_date"/>
   </resultMap>
 
-  <sql id="cols">id, user_id, question_id, stage, next_review_date, status, completed_at</sql>
+  <sql id="cols">id, user_id, question_id, stage, next_review_date, status, completed_at,
+    difficulty, stability, last_review_date</sql>
 
   <insert id="insert" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at)
-    VALUES (#{userId}, #{questionId}, #{stage}, #{nextReviewDate}, #{status}, #{completedAt})
+    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at,
+                                 difficulty, stability, last_review_date)
+    VALUES (#{userId}, #{questionId}, #{stage}, #{nextReviewDate}, #{status}, #{completedAt},
+            #{difficulty}, #{stability}, #{lastReviewDate})
   </insert>
 
+  <!--
+    答错入队：存在 active 记录就重置，不存在就插入。整条语句是幂等的。
+
+    为什么不是"先 SELECT 判断有没有，再决定 INSERT 还是 UPDATE"：
+    两个请求并发答错同一题时，都查到"没有"，然后各自 INSERT，就会产生两条待复习记录；
+    应用的判重永远存在"检查"和"写入"之间的时间窗，只有数据库约束能真正堵住。
+    这里靠 UNIQUE(active_key) 兜底：并发时后到的那条 INSERT 命中唯一键冲突，
+    被 InnoDB 的行锁阻塞，等前一条提交后自动转到 ON DUPLICATE KEY UPDATE 分支，
+    最终只保留一条记录（更新为最新状态），不会报错、也不会重复。
+
+    几个语法细节：
+    1. 不写 active_key：它是 GENERATED ALWAYS 的生成列，显式赋值会报错，
+       只能由数据库根据 status 自动推导。
+    2. "AS incoming" 是 MySQL 8.0.19+ 的行别名写法，用来在 UPDATE 分支引用
+       "本来要插入的值"；老写法 VALUES(col) 已在 8.0.20 标记弃用。
+    3. UPDATE 分支把 status 重置为 0、completed_at 置 NULL：已完成（status=1）的题
+       再次答错时，active_key 会从 NULL 变回 "user:question" 重新占用唯一键，
+       相当于"复活"这条历史记录，而不是另插一条，避免同一题无限膨胀。
+    4. 重置 stage / difficulty / stability / last_review_date：
+       答错意味着之前的记忆进度作废，从初始难度重新学，而不是在旧稳定度上继续加。
+  -->
   <insert id="upsertActive">
-    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at)
-    VALUES (#{userId}, #{questionId}, 0, #{nextReviewDate}, 0, NULL) AS incoming
+    INSERT INTO review_schedule (user_id, question_id, stage, next_review_date, status, completed_at,
+                                 difficulty, stability, last_review_date)
+    VALUES (#{userId}, #{questionId}, 0, #{nextReviewDate}, 0, NULL,
+            #{difficulty}, #{stability}, NULL) AS incoming
     ON DUPLICATE KEY UPDATE
       stage = 0,
       next_review_date = incoming.next_review_date,
       status = 0,
-      completed_at = NULL
+      completed_at = NULL,
+      difficulty = incoming.difficulty,
+      stability = incoming.stability,
+      last_review_date = NULL
   </insert>
 
+  <!-- 只按主键取。注意：本查询不校验归属，调用方必须自己比对 user_id，
+       否则知道 id 就能操作别人的复习记录（越权）。 -->
   <select id="selectById" resultMap="scheduleMap">
     SELECT <include refid="cols"/> FROM review_schedule WHERE id = #{id}
   </select>
 
+  <!-- 查该用户该题当前是否已有待复习记录。正常最多一条（unique_active_key 保证），
+       ORDER BY id DESC LIMIT 1 是兼容历史脏数据的防御写法，不会因为重复而报错。 -->
   <select id="selectActive" resultMap="scheduleMap">
     SELECT <include refid="cols"/>
     FROM review_schedule
@@ -41,21 +90,32 @@
     LIMIT 1
   </select>
 
-  <!-- 条件命中 idx_user_due (user_id, next_review_date, status)：
-       等值列 user_id 在前，范围列 next_review_date 居中，等值列 status 垫底 -->
+  <!-- 索引全名 idx_user_due (user_id, status, next_review_date)，与 db/schema.sql 一致。
+       联合索引按最左前缀生效：user_id、status 是等值条件，next_review_date 是范围（<=）。
+       等值列放前面、范围列放最后，范围条件之后才不会让索引断裂。
+       长期不复习的用户一次可能有几千条到期：LIMIT 200 兜底，
+       剩余数量由 countDue 在 stats 接口里给出，前端据此提示还有多少题。 -->
   <select id="selectDue" resultMap="scheduleMap">
     SELECT <include refid="cols"/>
     FROM review_schedule
     WHERE user_id = #{userId} AND status = 0 AND next_review_date &lt;= #{today}
     ORDER BY next_review_date ASC
+    LIMIT 200
   </select>
 
+  <!-- WHERE 里除主键外还带 status = 0，这是一层轻量的乐观并发控制：
+       并发/重复提交同一条复习任务时，只有第一条能把 status 改走，
+       后到的影响行数为 0，Service 据此抛"已被处理，请刷新"。
+       若只按 id 更新，重复提交会把 stability 再推进一次，间隔直接失真。 -->
   <update id="updateProgress" parameterType="com.kaoyan.platform.review.entity.ReviewSchedule">
     UPDATE review_schedule
     SET stage = #{stage},
         next_review_date = #{nextReviewDate},
         status = #{status},
-        completed_at = #{completedAt}
+        completed_at = #{completedAt},
+        difficulty = #{difficulty},
+        stability = #{stability},
+        last_review_date = #{lastReviewDate}
     WHERE id = #{id} AND status = 0
   </update>
 
@@ -63,6 +123,7 @@
     SELECT COUNT(*) FROM review_schedule WHERE user_id = #{userId} AND status = 0
   </select>
 
+  <!-- 今日到期数。口径与 selectDue 必须完全一致，否则"首页显示 5 条、点进去只有 3 条"。 -->
   <select id="countDue" resultType="long">
     SELECT COUNT(*)
     FROM review_schedule

@@ -8,12 +8,14 @@ import com.kaoyan.platform.practice.dto.SubmitAnswerDTO;
 import com.kaoyan.platform.practice.entity.PracticeRecord;
 import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
 import com.kaoyan.platform.practice.service.PracticeService;
+import com.kaoyan.platform.practice.support.AnswerMatcher;
 import com.kaoyan.platform.practice.vo.PracticeRecordVO;
 import com.kaoyan.platform.question.entity.KnowledgePoint;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionKpRow;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import com.kaoyan.platform.report.cache.ReportCacheService;
 import com.kaoyan.platform.review.service.ReviewService;
 import java.time.Clock;
 import java.time.Duration;
@@ -29,6 +31,12 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * 练习用例层：
+ * - startSession：按 KP/随机/错题/指定题选题，插入未提交记录
+ * - submit：服务端计时、AnswerMatcher 判分、错题入复习、删日报缓存
+ * - selfEvaluate：大题先提交占位答案，再人工自评
+ */
 @Service
 public class PracticeServiceImpl implements PracticeService {
 
@@ -38,19 +46,22 @@ public class PracticeServiceImpl implements PracticeService {
     private final ReviewService reviewService;
     private final CurrentUser currentUser;
     private final Clock clock;
+    private final ReportCacheService reportCache;
 
     public PracticeServiceImpl(PracticeRecordMapper practiceRecordMapper,
                                QuestionMapper questionMapper,
                                KnowledgePointMapper knowledgePointMapper,
                                ReviewService reviewService,
                                CurrentUser currentUser,
-                               Clock clock) {
+                               Clock clock,
+                               ReportCacheService reportCache) {
         this.practiceRecordMapper = practiceRecordMapper;
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
         this.reviewService = reviewService;
         this.currentUser = currentUser;
         this.clock = clock;
+        this.reportCache = reportCache;
     }
 
     @Override
@@ -92,6 +103,18 @@ public class PracticeServiceImpl implements PracticeService {
             }
             case "RANDOM" -> questionMapper.selectRandomByKp(null, userId, dto.getCount());
             case "WRONG" -> questionMapper.selectWrongQuestions(userId, dto.getCount());
+            case "QUESTION" -> {
+                if (dto.getQuestionId() == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "mode=QUESTION 时 questionId 必填");
+                }
+                Question question = questionMapper.selectById(dto.getQuestionId());
+                // 指定题号也必须校验归属：否则猜到 id 就能练到别人的私有题
+                if (question == null
+                        || (question.getOwnerId() != null && !question.getOwnerId().equals(userId))) {
+                    throw new BusinessException(ErrorCode.NOT_FOUND, "题目不存在");
+                }
+                yield List.of(question);
+            }
             default -> throw new BusinessException(ErrorCode.PARAM_ERROR, "不支持的选题方式：" + dto.getMode());
         };
     }
@@ -119,12 +142,13 @@ public class PracticeServiceImpl implements PracticeService {
         LocalDateTime now = LocalDateTime.now(clock);
         record.setDurationSec((int) Math.max(0, Duration.between(record.getStartedAt(), now).getSeconds()));
         record.setSubmittedAt(now);
+        record.setSubmittedAnswer(dto.getAnswer());
         Boolean correct;
         if (question.getType() == 3) {
             // 大题：selfEval 为空表示"先提交占位答案，稍后两步自评"
             correct = dto.getSelfEval();
         } else {
-            correct = normalize(dto.getAnswer()).equals(normalize(question.getAnswer()));
+            correct = AnswerMatcher.matches(question.getAnswer(), dto.getAnswer());
         }
         record.setIsCorrect(correct);
         int updated = practiceRecordMapper.updateSubmit(record);
@@ -135,6 +159,8 @@ public class PracticeServiceImpl implements PracticeService {
         if (Boolean.FALSE.equals(record.getIsCorrect())) {
             reviewService.enqueueIfWrong(userId, record.getQuestionId());
         }
+        // 先更 DB 再删缓存（Cache-Aside）
+        reportCache.evict(userId, record.getPracticeDate());
         return toVO(record, question, true);
     }
 
@@ -164,6 +190,7 @@ public class PracticeServiceImpl implements PracticeService {
         if (!correct) {
             reviewService.enqueueIfWrong(userId, record.getQuestionId());
         }
+        reportCache.evict(userId, record.getPracticeDate());
         return toVO(record, question, true);
     }
 
@@ -185,10 +212,6 @@ public class PracticeServiceImpl implements PracticeService {
             vos.add(toVO(record, questionById.get(record.getQuestionId()), withAnswer, kpContext));
         }
         return vos;
-    }
-
-    private static String normalize(String answer) {
-        return answer == null ? "" : answer.trim().toLowerCase(Locale.ROOT);
     }
 
     private PracticeRecordVO toVO(PracticeRecord record, Question question, boolean withAnswer) {
