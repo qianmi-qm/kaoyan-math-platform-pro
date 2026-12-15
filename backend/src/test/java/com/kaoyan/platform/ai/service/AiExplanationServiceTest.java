@@ -20,6 +20,7 @@ import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +29,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.reactive.function.client.ClientResponse;
+import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 /**
  * AI 讲解缓存与预热：重点保证「命中缓存不扣配额」这条省钱规则不被改回去。
@@ -186,7 +196,7 @@ class AiExplanationServiceTest {
     }
 
     @Test
-    @DisplayName("配额不足提前返回时：立即释放已获取的去重锁")
+    @DisplayName("配额不足提前返回时：立即释放已获取的去重锁与活跃流号牌")
     void releasesLockWhenQuotaExhausted() {
         when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(record("B"));
         when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(USER_ID));
@@ -196,6 +206,7 @@ class AiExplanationServiceTest {
         service.doStream(RECORD_ID, USER_ID, new SseEmitter());
 
         verify(quotaService).releaseExplainLock(USER_ID, RECORD_ID, "tok-1");
+        assertEquals(8, service.availableLlmStreamPermits());
     }
 
     @Test
@@ -244,5 +255,82 @@ class AiExplanationServiceTest {
         verify(quotaService).tryConsumeGlobalOnly();
         verify(quotaService, never()).tryConsume(anyLong());
         verify(quotaService).releasePublicExplainLock(QUESTION_ID, "pub-tok-2");
+        assertEquals(8, service.availableLlmStreamPermits());
+    }
+
+    @Test
+    @DisplayName("在途活跃大模型流打满时：新请求免扣配额直接拒绝，缓存命中仍正常放行，流结束后幂等归还号牌")
+    void activeLlmStreamPermitsCapConcurrencyAndReleaseIdempotently() {
+        AiExplanationService cappedService = new AiExplanationService(
+                practiceRecordMapper, questionMapper, knowledgePointMapper, aiExplanationMapper,
+                quotaService, properties, currentUser, new ObjectMapper(), aiChatClient, 1);
+
+        // 构造一个受控的流式响应：先保持打开占用唯一号牌，随后手动推送 [DONE] 结束
+        Sinks.Many<DataBuffer> upstreamSink = Sinks.many().unicast().onBackpressureBuffer();
+        WebClient stubWebClient = WebClient.builder()
+                .exchangeFunction(req -> Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .body(upstreamSink.asFlux())
+                        .build()))
+                .build();
+        when(aiChatClient.webClient(anyString(), anyString())).thenReturn(stubWebClient);
+        when(aiChatClient.completionsUrl(anyString())).thenReturn("https://api.example.com/v1/chat/completions");
+
+        // 请求 1：占满唯一 1 张活跃流号牌
+        PracticeRecord r1 = record("B");
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(r1);
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(USER_ID));
+        when(questionMapper.selectKpIds(QUESTION_ID)).thenReturn(List.of());
+        when(quotaService.tryAcquireExplainLock(USER_ID, RECORD_ID)).thenReturn("tok-active");
+        when(quotaService.tryConsume(USER_ID)).thenReturn(new AiQuotaService.QuotaTicket(
+                AiQuotaService.Pool.FREE, LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 15)));
+
+        cappedService.doStream(RECORD_ID, USER_ID, new SseEmitter());
+        assertEquals(0, cappedService.availableLlmStreamPermits());
+
+        // 请求 2：并发已满，应释放锁且绝不扣配额
+        Long secondRecordId = 12L;
+        PracticeRecord r2 = new PracticeRecord();
+        r2.setId(secondRecordId);
+        r2.setUserId(USER_ID);
+        r2.setQuestionId(QUESTION_ID);
+        r2.setSubmittedAnswer("C");
+        r2.setSubmittedAt(LocalDateTime.of(2026, 10, 19, 10, 5));
+        when(practiceRecordMapper.selectById(secondRecordId)).thenReturn(r2);
+        when(quotaService.tryAcquireExplainLock(USER_ID, secondRecordId)).thenReturn("tok-overflow");
+
+        cappedService.doStream(secondRecordId, USER_ID, new SseEmitter());
+
+        verify(quotaService).releaseExplainLock(USER_ID, secondRecordId, "tok-overflow");
+        verify(quotaService).tryConsume(USER_ID); // 只被请求 1 调过一次
+        assertEquals(0, cappedService.availableLlmStreamPermits());
+
+        // 请求 3：命中公共缓存时无需号牌，仍可立即放行
+        Long cachedRecordId = 13L;
+        Long publicQuestionId = 6L;
+        PracticeRecord r3 = new PracticeRecord();
+        r3.setId(cachedRecordId);
+        r3.setUserId(USER_ID);
+        r3.setQuestionId(publicQuestionId);
+        r3.setSubmittedAnswer("A");
+        r3.setSubmittedAt(LocalDateTime.of(2026, 10, 19, 10, 10));
+        Question publicQ = question(null);
+        publicQ.setId(publicQuestionId);
+        when(practiceRecordMapper.selectById(cachedRecordId)).thenReturn(r3);
+        when(questionMapper.selectById(publicQuestionId)).thenReturn(publicQ);
+        when(aiExplanationMapper.selectPublicContent(publicQuestionId, "")).thenReturn("缓存命中讲解");
+
+        cappedService.doStream(cachedRecordId, USER_ID, new SseEmitter());
+        assertEquals(0, cappedService.availableLlmStreamPermits());
+
+        // 请求 1 正常结束：释放锁并幂等归还 1 张号牌（不会多还成 2）
+        DefaultDataBufferFactory bufferFactory = new DefaultDataBufferFactory();
+        upstreamSink.tryEmitNext(bufferFactory.wrap(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"思路\"}}]}\n\ndata: [DONE]\n\n"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        upstreamSink.tryEmitComplete();
+
+        verify(quotaService).releaseExplainLock(USER_ID, RECORD_ID, "tok-active");
+        assertEquals(1, cappedService.availableLlmStreamPermits());
     }
 }

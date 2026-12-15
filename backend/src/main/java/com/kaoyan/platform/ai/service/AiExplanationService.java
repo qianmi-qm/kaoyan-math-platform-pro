@@ -23,11 +23,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
@@ -55,6 +57,8 @@ public class AiExplanationService {
     /** 预热单次最多 50 题、每题间隔 200ms，避免把上游限流打爆 */
     private static final int WARMUP_MAX_LIMIT = 50;
     private static final long WARMUP_SLEEP_MILLIS = 200L;
+    /** 在途活跃大模型流并发上限：与线程池解耦，避免异步订阅释放线程后活跃长连接无界堆积 */
+    private static final int DEFAULT_MAX_ACTIVE_LLM_STREAMS = 8;
 
     private final PracticeRecordMapper practiceRecordMapper;
     private final QuestionMapper questionMapper;
@@ -79,7 +83,9 @@ public class AiExplanationService {
                 return thread;
             },
             new ThreadPoolExecutor.AbortPolicy());
+    private final Semaphore llmStreamPermits;
 
+    @Autowired
     public AiExplanationService(PracticeRecordMapper practiceRecordMapper,
                                 QuestionMapper questionMapper,
                                 KnowledgePointMapper knowledgePointMapper,
@@ -89,6 +95,22 @@ public class AiExplanationService {
                                 CurrentUser currentUser,
                                 ObjectMapper objectMapper,
                                 AiChatClient aiChatClient) {
+        this(practiceRecordMapper, questionMapper, knowledgePointMapper, aiExplanationMapper,
+                quotaService, properties, currentUser, objectMapper, aiChatClient,
+                DEFAULT_MAX_ACTIVE_LLM_STREAMS);
+    }
+
+    /** 包可见：单测可注入更小的活跃流上限，确定性验证并发封顶与号牌归还 */
+    AiExplanationService(PracticeRecordMapper practiceRecordMapper,
+                         QuestionMapper questionMapper,
+                         KnowledgePointMapper knowledgePointMapper,
+                         AiExplanationMapper aiExplanationMapper,
+                         AiQuotaService quotaService,
+                         AiProperties properties,
+                         CurrentUser currentUser,
+                         ObjectMapper objectMapper,
+                         AiChatClient aiChatClient,
+                         int maxActiveLlmStreams) {
         this.practiceRecordMapper = practiceRecordMapper;
         this.questionMapper = questionMapper;
         this.knowledgePointMapper = knowledgePointMapper;
@@ -98,6 +120,7 @@ public class AiExplanationService {
         this.currentUser = currentUser;
         this.objectMapper = objectMapper;
         this.aiChatClient = aiChatClient;
+        this.llmStreamPermits = new Semaphore(Math.max(1, maxActiveLlmStreams));
     }
 
     public void stream(Long recordId, SseEmitter emitter) {
@@ -206,13 +229,30 @@ public class AiExplanationService {
                 }
             }
 
+            // 真正发起上游大模型流前先领活跃流号牌（放在扣配额之前，满载时免扣免退直接快速失败）；
+            // 命中缓存的请求不会走到这里，因此慢模型不会堵住缓存命中路径。
+            if (!llmStreamPermits.tryAcquire()) {
+                acquiredRelease.run();
+                sendError(emitter, "当前 AI 讲解并发已满，请稍后再试");
+                return;
+            }
+            AtomicBoolean permitReleased = new AtomicBoolean(false);
+            final Runnable releaseAll = () -> {
+                if (permitReleased.compareAndSet(false, true)) {
+                    llmStreamPermits.release();
+                }
+                acquiredRelease.run();
+            };
+            releaseLock = releaseAll;
+            emitter.onCompletion(releaseAll);
+
             // 公共题首次在线生成只占全站每日兜底预算，不扣首个查看用户的个人池；
             // 个人题按正常流程扣减用户每周免费/扩展池
             AiQuotaService.QuotaTicket ticket = sharePublicCache
                     ? quotaService.tryConsumeGlobalOnly()
                     : quotaService.tryConsume(userId);
             if (ticket == null) {
-                acquiredRelease.run();
+                releaseAll.run();
                 sendError(emitter, "本周免费次数已用完，输入兑换码可继续使用");
                 return;
             }
@@ -221,7 +261,7 @@ public class AiExplanationService {
                     ? buildPrompt(question, null)
                     : buildPrompt(record, question);
             streamFromLlm(prompt, fallback, record, question,
-                    answerHash, userId, ticket, sharePublicCache, acquiredRelease, emitter);
+                    answerHash, userId, ticket, sharePublicCache, releaseAll, emitter);
         } catch (BusinessException e) {
             releaseLock.run();
             // 全站额度耗尽等业务异常必须原样告知前端，不能被兜底文案覆盖成"暂时不可用"
@@ -545,6 +585,11 @@ public class AiExplanationService {
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    /** 包可见：供单测断言活跃流号牌是否正确归还、无泄漏无多还 */
+    int availableLlmStreamPermits() {
+        return llmStreamPermits.availablePermits();
     }
 
     @PreDestroy
