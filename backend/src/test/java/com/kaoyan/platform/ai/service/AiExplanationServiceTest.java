@@ -1,6 +1,7 @@
 package com.kaoyan.platform.ai.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,9 +21,12 @@ import com.kaoyan.platform.practice.mapper.PracticeRecordMapper;
 import com.kaoyan.platform.question.entity.Question;
 import com.kaoyan.platform.question.mapper.KnowledgePointMapper;
 import com.kaoyan.platform.question.mapper.QuestionMapper;
+import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -331,6 +335,91 @@ class AiExplanationServiceTest {
         upstreamSink.tryEmitComplete();
 
         verify(quotaService).releaseExplainLock(USER_ID, RECORD_ID, "tok-active");
+        assertEquals(1, cappedService.availableLlmStreamPermits());
+    }
+
+    @Test
+    @DisplayName("公共题并发未命中缓存：首请求开广播流，晚到订阅者自动回放历史分片并实时同步接收，零阻塞零重复扣费")
+    void concurrentPublicExplanationSharesSingleLlmStreamViaReplaySink() {
+        AiExplanationService cappedService = new AiExplanationService(
+                practiceRecordMapper, questionMapper, knowledgePointMapper, aiExplanationMapper,
+                quotaService, properties, currentUser, new ObjectMapper(), aiChatClient, 1);
+
+        Sinks.Many<DataBuffer> upstreamSink = Sinks.many().unicast().onBackpressureBuffer();
+        WebClient stubWebClient = WebClient.builder()
+                .exchangeFunction(req -> Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .body(upstreamSink.asFlux())
+                        .build()))
+                .build();
+        when(aiChatClient.webClient(anyString(), anyString())).thenReturn(stubWebClient);
+        when(aiChatClient.completionsUrl(anyString())).thenReturn("https://api.example.com/v1/chat/completions");
+
+        // 两位不同用户同时点同一道未预热公共题
+        Long followerUserId = 99L;
+        Long followerRecordId = 22L;
+        PracticeRecord leaderRecord = record("B");
+        PracticeRecord followerRecord = new PracticeRecord();
+        followerRecord.setId(followerRecordId);
+        followerRecord.setUserId(followerUserId);
+        followerRecord.setQuestionId(QUESTION_ID);
+        followerRecord.setSubmittedAnswer("C");
+        followerRecord.setSubmittedAt(LocalDateTime.of(2026, 10, 19, 10, 1));
+
+        when(practiceRecordMapper.selectById(RECORD_ID)).thenReturn(leaderRecord);
+        when(practiceRecordMapper.selectById(followerRecordId)).thenReturn(followerRecord);
+        when(questionMapper.selectById(QUESTION_ID)).thenReturn(question(null));
+        when(questionMapper.selectKpIds(QUESTION_ID)).thenReturn(List.of());
+        when(aiExplanationMapper.selectPublicContent(QUESTION_ID, "")).thenReturn(null);
+        // 仅首请求拿到题级锁，后到者拿不到锁直接挂载广播流
+        when(quotaService.tryAcquirePublicExplainLock(QUESTION_ID))
+                .thenReturn("pub-leader")
+                .thenReturn(null);
+        when(quotaService.tryConsumeGlobalOnly()).thenReturn(new AiQuotaService.QuotaTicket(
+                AiQuotaService.Pool.GLOBAL_ONLY, LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 15)));
+
+        // 1) 首请求发起流式生成，先吐出第一段字
+        cappedService.doStream(RECORD_ID, USER_ID, new SseEmitter());
+        assertEquals(0, cappedService.availableLlmStreamPermits());
+        assertEquals(1, cappedService.activePublicStreamCount());
+
+        DefaultDataBufferFactory bufferFactory = new DefaultDataBufferFactory();
+        upstreamSink.tryEmitNext(bufferFactory.wrap(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"第一步：\"}}]}\n\n"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        // 2) 晚到的第二位用户挂上广播流（不占信号量、不扣配额、不阻塞）
+        List<String> followerReceived = new ArrayList<>();
+        SseEmitter followerEmitter = new SseEmitter() {
+            @Override
+            public void send(SseEventBuilder builder) throws IOException {
+                for (ResponseBodyEmitter.DataWithMediaType item : builder.build()) {
+                    followerReceived.add(String.valueOf(item.getData()));
+                }
+            }
+        };
+        cappedService.doStream(followerRecordId, followerUserId, followerEmitter);
+        assertEquals(0, cappedService.availableLlmStreamPermits());
+
+        // 3) 首请求继续吐完剩余内容并结束
+        upstreamSink.tryEmitNext(bufferFactory.wrap(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"洛必达法则\"}}]}\n\ndata: [DONE]\n\n"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        upstreamSink.tryEmitComplete();
+
+        // 断言：晚到用户完整收到历史回放分片 + 实时分片 + 结束哨兵
+        String merged = String.join("", followerReceived);
+        assertTrue(merged.contains("第一步："), "应自动回放加入前已吐出的分片");
+        assertTrue(merged.contains("洛必达法则"), "应实时收到后续分片");
+        assertTrue(merged.contains("[DONE]"), "应在主流结束后正常收尾");
+
+        // 断言：只调用一次上游、只扣一次全站预算、收尾后广播流与信号量全数清理无泄漏
+        verify(aiChatClient).webClient(anyString(), anyString());
+        verify(quotaService).tryConsumeGlobalOnly();
+        verify(quotaService, never()).tryConsume(anyLong());
+        verify(aiExplanationMapper).upsertPublic(QUESTION_ID, "", "第一步：洛必达法则", "deepseek-chat");
+        verify(quotaService).releasePublicExplainLock(QUESTION_ID, "pub-leader");
+        assertEquals(0, cappedService.activePublicStreamCount());
         assertEquals(1, cappedService.availableLlmStreamPermits());
     }
 }

@@ -22,11 +22,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
+import reactor.core.publisher.Sinks;
 
 /**
  * 错题 AI 讲解：优先读已生成讲解 → 无 key/关闭时降级解析文本 → 否则调 OpenAI 兼容 SSE。
@@ -51,9 +54,6 @@ public class AiExplanationService {
      * 这样一道公共题只需要生成一次，所有用户都能免配额命中。
      */
     private static final String PUBLIC_ANSWER_HASH = "";
-    /** 公共题被别人占着生成时，最多等 5 秒、200ms 轮询一次，避免占着线程池干等 */
-    private static final long PUBLIC_EXPLAIN_WAIT_MILLIS = 5_000L;
-    private static final long PUBLIC_EXPLAIN_POLL_MILLIS = 200L;
     /** 预热单次最多 50 题、每题间隔 200ms，避免把上游限流打爆 */
     private static final int WARMUP_MAX_LIMIT = 50;
     private static final long WARMUP_SLEEP_MILLIS = 200L;
@@ -84,6 +84,12 @@ public class AiExplanationService {
             },
             new ThreadPoolExecutor.AbortPolicy());
     private final Semaphore llmStreamPermits;
+    /**
+     * 单机公共题在途生成广播流花名册（Singleflight 合流）：
+     * 同一道未缓存公共题并发进来时，首请求开启带历史回放的广播流，其余请求异步订阅共享同一份输出，
+     * 彻底消除线程池休眠轮询与数据库读压；总条目数受 llmStreamPermits(8) 严格封顶。
+     */
+    private final ConcurrentHashMap<Long, Sinks.Many<String>> publicStreams = new ConcurrentHashMap<>();
 
     @Autowired
     public AiExplanationService(PracticeRecordMapper practiceRecordMapper,
@@ -189,8 +195,15 @@ public class AiExplanationService {
             if (sharePublicCache) {
                 lockToken = quotaService.tryAcquirePublicExplainLock(question.getId());
                 if (lockToken == null) {
-                    // 别人正在生成：等共享缓存出现就直接免费用，等不到再诚实失败
-                    String shared = waitForPublicExplanation(question.getId());
+                    // 别人正在生成：优先挂到本机在途广播流同步接收（支持历史回放、0 占线程池、0 轮询查库）
+                    Sinks.Many<String> activeStream = publicStreams.get(question.getId());
+                    if (activeStream != null) {
+                        attachToPublicStream(activeStream, question, emitter);
+                        return;
+                    }
+                    // 广播流刚收尾移除或由其他实例完成：再查一次共享缓存，命中直接免费返回，否则 0ms 快速失败
+                    String shared = aiExplanationMapper.selectPublicContent(
+                            question.getId(), PUBLIC_ANSWER_HASH);
                     if (StringUtils.hasText(shared)) {
                         streamText(shared, emitter);
                         return;
@@ -283,6 +296,28 @@ public class AiExplanationService {
         AtomicBoolean refunded = new AtomicBoolean(false);
         String model = properties.getModel();
 
+        Sinks.Many<String> publicSink = sharePublicCache
+                ? Sinks.many().replay().all()
+                : null;
+        AtomicBoolean publicStreamClosed = new AtomicBoolean(false);
+        if (publicSink != null) {
+            publicStreams.put(question.getId(), publicSink);
+        }
+
+        BiConsumer<Boolean, Throwable> closePublicStream = (succeeded, err) -> {
+            if (publicSink == null || !publicStreamClosed.compareAndSet(false, true)) {
+                return;
+            }
+            publicStreams.remove(question.getId(), publicSink);
+            synchronized (publicSink) {
+                if (succeeded) {
+                    publicSink.tryEmitComplete();
+                } else {
+                    publicSink.tryEmitError(err != null ? err : new IllegalStateException("AI 讲解已中断"));
+                }
+            }
+        };
+
         Map<String, Object> body = new HashMap<>();
         body.put("model", model);
         body.put("stream", true);
@@ -297,9 +332,12 @@ public class AiExplanationService {
                     if (ticket.pool() != AiQuotaService.Pool.GLOBAL_ONLY) {
                         quotaService.addTokens(userId, ticket.weekStart(), estimateTokens(prompt, content));
                     }
+                    // 先落库再通知订阅者完成并移除广播流，确保后续到达者必定能无缝命中共享缓存
+                    closePublicStream.accept(true, null);
                     finish(emitter);
                 } else {
                     refundQuota(userId, ticket, refunded);
+                    closePublicStream.accept(false, new IllegalStateException("AI 返回为空"));
                     streamText(fallback, emitter);
                 }
             } finally {
@@ -307,65 +345,85 @@ public class AiExplanationService {
             }
         };
 
-        Disposable subscription = aiChatClient
-                .webClient(properties.getBaseUrl(), properties.getApiKey())
-                .post()
-                .uri(java.net.URI.create(aiChatClient.completionsUrl(properties.getBaseUrl())))
-                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                .bodyValue(body)
-                .retrieve()
-                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
-                })
-                .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                .subscribe(event -> {
-                    String data = event.data();
-                    if (data == null || data.isBlank()) {
-                        return;
-                    }
-                    if (DONE.equals(data.trim())) {
-                        // 有的 OpenAI 兼容实现发完 [DONE] 不立刻断连接，主动收尾
-                        if (finished.compareAndSet(false, true)) {
-                            completeSuccessOrEmpty.run();
+        final Disposable subscription;
+        try {
+            subscription = aiChatClient
+                    .webClient(properties.getBaseUrl(), properties.getApiKey())
+                    .post()
+                    .uri(java.net.URI.create(aiChatClient.completionsUrl(properties.getBaseUrl())))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .bodyValue(body)
+                    .retrieve()
+                    .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+                    })
+                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
+                    .subscribe(event -> {
+                        String data = event.data();
+                        if (data == null || data.isBlank()) {
+                            return;
                         }
-                        return;
-                    }
-                    String delta = extractDelta(data);
-                    if (delta == null || delta.isEmpty()) {
-                        return;
-                    }
-                    answer.append(delta);
-                    send(emitter, delta);
-                }, error -> {
-                    if (!finished.compareAndSet(false, true)) {
-                        return;
-                    }
-                    log.warn("LLM 流式调用失败：{}", error.getMessage());
-                    try {
-                        if (answer.length() == 0) {
-                            refundQuota(userId, ticket, refunded);
-                            streamText(fallback, emitter);
-                        } else {
-                            // 已输出部分内容：上游 token 已计费，补记消耗但不污染缓存，末尾附参考解析兜底
-                            if (ticket.pool() != AiQuotaService.Pool.GLOBAL_ONLY) {
-                                quotaService.addTokens(userId, ticket.weekStart(),
-                                        estimateTokens(prompt, answer.toString()));
+                        if (DONE.equals(data.trim())) {
+                            // 有的 OpenAI 兼容实现发完 [DONE] 不立刻断连接，主动收尾
+                            if (finished.compareAndSet(false, true)) {
+                                completeSuccessOrEmpty.run();
                             }
-                            send(emitter, "\n\n（AI 中断，先看参考解析）\n" + fallback);
-                            finish(emitter);
+                            return;
                         }
-                    } finally {
-                        releaseLock.run();
-                    }
-                }, () -> {
-                    if (!finished.compareAndSet(false, true)) {
-                        return;
-                    }
-                    completeSuccessOrEmpty.run();
-                });
+                        String delta = extractDelta(data);
+                        if (delta == null || delta.isEmpty()) {
+                            return;
+                        }
+                        answer.append(delta);
+                        if (publicSink != null && !publicStreamClosed.get()) {
+                            synchronized (publicSink) {
+                                publicSink.tryEmitNext(delta);
+                            }
+                        }
+                        send(emitter, delta);
+                    }, error -> {
+                        if (!finished.compareAndSet(false, true)) {
+                            return;
+                        }
+                        log.warn("LLM 流式调用失败：{}", error.getMessage());
+                        try {
+                            if (answer.length() == 0) {
+                                refundQuota(userId, ticket, refunded);
+                                closePublicStream.accept(false, error);
+                                streamText(fallback, emitter);
+                            } else {
+                                // 已输出部分内容：上游 token 已计费，补记消耗但不污染缓存，末尾附参考解析兜底
+                                if (ticket.pool() != AiQuotaService.Pool.GLOBAL_ONLY) {
+                                    quotaService.addTokens(userId, ticket.weekStart(),
+                                            estimateTokens(prompt, answer.toString()));
+                                }
+                                String suffix = "\n\n（AI 中断，先看参考解析）\n" + fallback;
+                                if (publicSink != null && !publicStreamClosed.get()) {
+                                    synchronized (publicSink) {
+                                        publicSink.tryEmitNext(suffix);
+                                    }
+                                }
+                                closePublicStream.accept(true, null);
+                                send(emitter, suffix);
+                                finish(emitter);
+                            }
+                        } finally {
+                            releaseLock.run();
+                        }
+                    }, () -> {
+                        if (!finished.compareAndSet(false, true)) {
+                            return;
+                        }
+                        completeSuccessOrEmpty.run();
+                    });
+        } catch (RuntimeException e) {
+            closePublicStream.accept(false, e);
+            throw e;
+        }
 
-        // SseEmitter.onCompletion/onTimeout 为覆盖式回调，必须把取消订阅与释放锁合并在同一个幂等清理中
+        // SseEmitter.onCompletion/onTimeout 为覆盖式回调，必须把取消订阅、关闭广播流与释放锁/号牌合并在同一个幂等清理中
         Runnable cleanup = () -> {
             subscription.dispose();
+            closePublicStream.accept(false, new IllegalStateException("主生成连接已断开"));
             releaseLock.run();
         };
         emitter.onCompletion(cleanup);
@@ -464,22 +522,52 @@ public class AiExplanationService {
         return Math.max(1, (prompt.length() + answer.length()) / 4);
     }
 
-    /** 公共题被别人占着生成时的短轮询：拿到共享缓存就免费用，拿不到返回 null */
-    private String waitForPublicExplanation(Long questionId) {
-        long deadline = System.currentTimeMillis() + PUBLIC_EXPLAIN_WAIT_MILLIS;
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(PUBLIC_EXPLAIN_POLL_MILLIS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return null;
-            }
-            String content = aiExplanationMapper.selectPublicContent(questionId, PUBLIC_ANSWER_HASH);
-            if (StringUtils.hasText(content)) {
-                return content;
-            }
-        }
-        return null;
+    /**
+     * 订阅同一道公共题的在途广播流（Singleflight Follower）：
+     * 晚到达的用户通过 replay().all() 自动补齐已吐出的历史分片，再同步接收实时输出；
+     * 自身断连只取消自己的订阅，不影响主生成流与其他订阅者。
+     */
+    private void attachToPublicStream(Sinks.Many<String> sink, Question question, SseEmitter emitter) {
+        AtomicBoolean receivedAny = new AtomicBoolean(false);
+        AtomicBoolean done = new AtomicBoolean(false);
+        Disposable subscription = sink.asFlux().subscribe(
+                chunk -> {
+                    receivedAny.set(true);
+                    send(emitter, chunk);
+                },
+                error -> {
+                    if (!done.compareAndSet(false, true)) {
+                        return;
+                    }
+                    if (!receivedAny.get()) {
+                        String shared = aiExplanationMapper.selectPublicContent(
+                                question.getId(), PUBLIC_ANSWER_HASH);
+                        if (StringUtils.hasText(shared)) {
+                            streamText(shared, emitter);
+                            return;
+                        }
+                        streamText(buildFallback(question), emitter);
+                    } else {
+                        send(emitter, "\n\n（AI 中断，先看参考解析）\n" + buildFallback(question));
+                        finish(emitter);
+                    }
+                },
+                () -> {
+                    if (!done.compareAndSet(false, true)) {
+                        return;
+                    }
+                    finish(emitter);
+                });
+        Runnable cleanup = subscription::dispose;
+        emitter.onCompletion(cleanup);
+        emitter.onTimeout(() -> {
+            cleanup.run();
+            emitter.complete();
+        });
+        emitter.onError(error -> {
+            cleanup.run();
+            emitter.complete();
+        });
     }
 
     private void streamText(String text, SseEmitter emitter) {
@@ -590,6 +678,11 @@ public class AiExplanationService {
     /** 包可见：供单测断言活跃流号牌是否正确归还、无泄漏无多还 */
     int availableLlmStreamPermits() {
         return llmStreamPermits.availablePermits();
+    }
+
+    /** 包可见：供单测断言公共题广播流收尾后无残留、不泄漏内存 */
+    int activePublicStreamCount() {
+        return publicStreams.size();
     }
 
     @PreDestroy
